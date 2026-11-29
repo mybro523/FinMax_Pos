@@ -28,9 +28,13 @@ export const tagOf = (version) => 'v' + version
 // «карта» для докачки изменившихся кусков и описание версии latest.yml. Программа для
 // Windows 7 и 8 — свои установщик, карта и legacy.yml: с 1.5.0 каждый выпуск несёт обе.
 // Без legacy.yml программы на Windows 7 молча перестали бы обновляться
-export const modernAssets = (version) => [`FinMax-POS-Setup-${version}.exe`, `FinMax-POS-Setup-${version}.exe.blockmap`, 'latest.yml']
-export const legacyAssets = (version) => [`FinMax-POS-Setup-${version}-Windows-7-8.exe`, `FinMax-POS-Setup-${version}-Windows-7-8.exe.blockmap`, 'legacy.yml']
-export const expectedAssets = (version) => [...modernAssets(version), ...legacyAssets(version)]
+// Базовое имя установщика. Офлайн-версия — «FinMax-POS-Setup», онлайн — «FinMax-POS-Online-Setup»
+// (отдельный продукт, отдельный репозиторий обновлений). Описания версий (latest.yml / legacy.yml)
+// у каждой версии в своём репозитории, поэтому их имена одинаковые
+export const SETUP_BASE = 'FinMax-POS-Setup'
+export const modernAssets = (version, base = SETUP_BASE) => [`${base}-${version}.exe`, `${base}-${version}.exe.blockmap`, 'latest.yml']
+export const legacyAssets = (version, base = SETUP_BASE) => [`${base}-${version}-Windows-7-8.exe`, `${base}-${version}-Windows-7-8.exe.blockmap`, 'legacy.yml']
+export const expectedAssets = (version, base = SETUP_BASE) => [...modernAssets(version, base), ...legacyAssets(version, base)]
 
 // Описание версии (latest.yml / legacy.yml): та ли в нём версия и тот ли установщик.
 // Перепутать их — значит отправить программам на Windows 10 старый движок или программам
@@ -43,7 +47,7 @@ export function checkFeedFile(text, { version, installer }) {
   return ''
 }
 
-export function createReleases({ owner, repo, token, fetchImpl = fetch, pause = (ms) => new Promise((r) => setTimeout(r, ms)) }) {
+export function createReleases({ owner, repo, token, setupBase = SETUP_BASE, fetchImpl = fetch, pause = (ms) => new Promise((r) => setTimeout(r, ms)) }) {
   const where = `${owner}/${repo}`
 
   async function call(method, path, body) {
@@ -122,7 +126,7 @@ export function createReleases({ owner, repo, token, fetchImpl = fetch, pause = 
     if (!rel) throw new Error(`Выпуск версии ${version} не найден в ${where} — выкладывать нечего.`)
     if (!rel.draft) return rel
     const have = new Map((rel.assets || []).map((a) => [a.name, a]))
-    const missing = expectedAssets(version).filter((name) => !(have.get(name)?.state === 'uploaded' && have.get(name).size > 0))
+    const missing = expectedAssets(version, setupBase).filter((name) => !(have.get(name)?.state === 'uploaded' && have.get(name).size > 0))
     if (missing.length) {
       throw new Error(`Выпуск ${version} не открыт: в нём не хватает файлов — ${missing.join(', ')}.\nОн остался черновиком, аптеки его не видят. Повторите выкладку.`)
     }

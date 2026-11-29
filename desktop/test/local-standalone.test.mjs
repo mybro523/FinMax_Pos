@@ -38,7 +38,7 @@ const PASS = 'Parol-777'
 // паролей, зашифрованные на одном компьютере, на другом не открыть). core и dataDir — та же
 // программа после перезапуска. requireCode — с кодом активации (механизм 1.6.0; в 1.7.0 выключен,
 // но остаётся рабочим); offlineOnly — все магазины без интернета (1.7.0)
-function setup({ machine = MACHINE, cipher = fakeSeal, core: coreDb, dataDir: dir, time: clockTime, requireCode = true, offlineOnly = false } = {}) {
+function setup({ machine = MACHINE, cipher = fakeSeal, core: coreDb, dataDir: dir, time: clockTime, requireCode = true, offlineOnly = false, onlineOnly = false } = {}) {
   const time = clockTime || { now: NOW }
   const core = coreDb || openDb(':memory:', CORE_SCHEMA)
   const session = memorySession()
@@ -64,6 +64,7 @@ function setup({ machine = MACHINE, cipher = fakeSeal, core: coreDb, dataDir: di
     log: { info() {}, warn() {}, error: (...a) => errors.push(a) },
     standalone: { publicKey: KEYS.publicKey, computerRaw: pc, computerCode: computerCodeOf(machine), requireCode },
     offlineOnly,
+    onlineOnly,
   })
   const req = (method, path, body) => gw.request({ method, path, body })
   const login = (name = OWNER, password = PASS) => req('POST', '/auth/login', { name, password })
@@ -749,6 +750,31 @@ test('1.7.0: компьютер, работавший с сервером, пе�
   assert.equal((await t.gw.standalone.setupShop({ shopName: 'Шифо', login: 'test', password: PASS })).ok, true)
   assert.equal((await t.login('test', PASS)).status, 201)
   assert.deepEqual(t.net, [])
+})
+
+// ── Онлайн-версия (отдельный продукт: appMode='online') ──
+
+test('онлайн-версия: способ работы сразу «с интернетом», офлайн-магазин здесь не заводят', async (tt) => {
+  const t = setup({ requireCode: false, onlineOnly: true })
+  tt.after(() => t.gw.close())
+  const info = t.gw.standalone.info()
+  assert.equal(info.mode, 'cloud', 'способ работы задан сам — с интернетом')
+  assert.equal(info.onlineOnly, true)
+  assert.equal(info.offlineOnly, false)
+  // Другого способа работы нет: ни офлайн-магазин, ни возврат к выбору
+  assert.ok(t.gw.standalone.chooseMode('standalone').error)
+  assert.ok(t.gw.standalone.chooseMode('').error)
+  // Активация и заведение офлайн-магазина — только для режима «без интернета»
+  assert.deepEqual(t.gw.standalone.activate(t.code()), { error: MESSAGES.notStandalone })
+  assert.deepEqual((await t.gw.standalone.setupShop({ shopName: 'X', login: OWNER, password: PASS })), { error: MESSAGES.notStandalone })
+})
+
+test('онлайн-версия: сохранённый способ «без интернета» сбрасывается на «с интернетом»', (tt) => {
+  const core = openDb(':memory:', CORE_SCHEMA)
+  q(core, "INSERT INTO meta (key, value) VALUES ('appMode', 'standalone')").run()
+  const t = setup({ core, requireCode: false, onlineOnly: true })
+  tt.after(() => t.gw.close())
+  assert.equal(t.gw.standalone.info().mode, 'cloud', 'при запуске переведён на «с интернетом»')
 })
 
 test('1.7.0: без кода активации сброс пароля владельца кодом сброса работает', async (tt) => {

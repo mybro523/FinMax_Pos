@@ -278,8 +278,9 @@ export default function Login() {
             />
           )}
 
-          {/* «С интернетом» выбрали по ошибке, а войти ещё никто не успел — выбор можно поменять */}
-          {solo && solo.mode === 'cloud' && !solo.cloudAccounts && (
+          {/* «С интернетом» выбрали по ошибке, а войти ещё никто не успел — выбор можно поменять.
+              В онлайн-версии (onlineOnly) способ работы один — ссылку не показываем */}
+          {solo && solo.mode === 'cloud' && !solo.cloudAccounts && !solo.onlineOnly && (
             <button
               type="button"
               className="link solo-change-mode"

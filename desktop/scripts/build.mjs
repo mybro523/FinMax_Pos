@@ -43,6 +43,36 @@ const publish = args.includes('--publish')
 // Сборка для Windows 7 и 8 (старый движок Electron 22)
 const legacy = args.includes('--legacy')
 const LEGACY_DIR = join(DESKTOP, 'legacy')
+// ── Онлайн-версия (--online) ──
+// Отдельный продукт из той же кодовой базы: своё имя, appId, папка данных, канал обновлений и
+// имя установщика. Собирается с FINMAX-режимом «онлайн» (build-config.json appMode=online) и своим
+// репозиторием обновлений (APTEKA_UPDATE_REPO=…/finmax-updates-online). Без флага — обычная офлайн-
+// сборка, ничего не меняется. Имя папки установки латиницей (как у офлайна — русские буквы в путях
+// ломают часть системных средств), а в меню «Пуск» — ярлык «FinMax POS Онлайн».
+const online = args.includes('--online')
+const SETUP_BASE = online ? 'FinMax-POS-Online-Setup' : 'FinMax-POS-Setup'
+const RELEASE_DIR = online ? 'release-online' : 'release'
+const LEGACY_RELEASE_DIR = online ? 'release-online-legacy' : 'release-legacy'
+// Имя, appId и ярлык онлайн-версии: поверх electron-builder.yml (-c.), офлайн-конфиг не трогаем.
+// ВАЖНО: папку данных (userData) и кэш обновлений Electron берёт по name/productName из package.json
+// ВНУТРИ программы — их задаём через extraMetadata, иначе онлайн-версия встала бы в ту же папку и
+// на ту же базу, что офлайн. productName латиницей (как install-папка), ярлык «Пуск» — по-русски.
+const onlineId = online
+  ? [
+      '-c.appId=tj.finmax.pos.online',
+      '-c.productName=FinMax POS Online',
+      '-c.extraMetadata.name=finmax-pos-online',
+      '-c.extraMetadata.productName=FinMax POS Online',
+      '-c.nsis.shortcutName=FinMax POS Онлайн',
+      '-c.win.executableName=FinMaxPOSOnline',
+    ]
+  : []
+// Имя установщика онлайн-версии. ${version}/${ext} подставляет сам electron-builder — это его
+// шаблон, не строка JS (отсюда пометка линту)
+// eslint-disable-next-line no-template-curly-in-string
+const ONLINE_ARTIFACT = '-c.nsis.artifactName=FinMax-POS-Online-Setup-${version}.${ext}'
+// eslint-disable-next-line no-template-curly-in-string
+const ONLINE_ARTIFACT_LEGACY = '-c.nsis.artifactName=FinMax-POS-Online-Setup-${version}-Windows-7-8.${ext}'
 
 function fail(msg) {
   console.error('\n' + '='.repeat(70) + '\n' + msg + '\n' + '='.repeat(70) + '\n')
@@ -140,12 +170,13 @@ if (!existsSync(join(DESKTOP, 'renderer', 'index.html'))) fail('Интерфей
 // ── 2. Настройки сборки ──
 // У сборки для Windows 7 и 8 свой канал обновлений: она берёт legacy.yml, а не latest.yml.
 // Её настройки лежат в её папке (desktop/legacy) — настройки обычной сборки не трогаем
-const buildConfig = { apiUrl, version, builtAt: new Date().toISOString(), licenceKey, ...(feed ? { update: legacy ? { ...feed, channel: 'legacy' } : feed } : {}) }
+const buildConfig = { apiUrl, version, builtAt: new Date().toISOString(), licenceKey, ...(online ? { appMode: 'online' } : {}), ...(feed ? { update: legacy ? { ...feed, channel: 'legacy' } : feed } : {}) }
 if (!legacy) writeFileSync(join(DESKTOP, 'build-config.json'), JSON.stringify(buildConfig, null, 2) + '\n', 'utf8')
 console.log(`\nАдрес сервера в сборке: ${apiUrl}`)
 console.log(feed ? `Обновления: ${feed.provider === 'github' ? `репозиторий ${feed.owner}/${feed.repo}` : feed.url}` : 'Обновления: выключены (источник не задан)')
 console.log(`Версия: ${version}`)
 console.log(`Ключ кодов активации: ${licenceKey.slice(0, 8)}…`)
+if (online) console.log('Сборка: ОНЛАЙН-версия (FinMax POS Онлайн) — работа через сервер, отдельный продукт и канал обновлений')
 if (legacy) console.log('Сборка: для Windows 7 и 8 (Electron 22, 32 и 64 бита), канал обновлений legacy')
 
 // ── 3. Упаковка ──
@@ -155,7 +186,7 @@ if (!existsSync(builder)) fail('Не найден electron-builder. Выполн
 // Выпуск на GitHub заводится заранее и черновиком — почему, см. github-release.mjs.
 // Делается до упаковки: откажи GitHub (ключ не тот, версия уже выложена) — узнаем это
 // сразу, а не после пяти минут сборки
-const releases = publish && !dirOnly ? createReleases({ owner: feed.owner, repo: feed.repo, token: env.GH_TOKEN }) : null
+const releases = publish && !dirOnly ? createReleases({ owner: feed.owner, repo: feed.repo, token: env.GH_TOKEN, setupBase: SETUP_BASE }) : null
 if (releases) {
   try {
     await releases.prepare(version)
@@ -197,6 +228,9 @@ if (legacy) {
       '--x64',
       '--ia32',
       `-c.extraMetadata.version=${version}`,
+      // Онлайн-версия: своё имя/appId/ярлык, своя папка вывода и своё имя установщика
+      ...onlineId,
+      ...(online ? ['-c.directories.output=../release-online-legacy', ONLINE_ARTIFACT_LEGACY] : []),
       ...feedArgs,
       // Описание версии — в legacy.yml: его читает только программа для Windows 7 и 8
       ...(feed ? ['-c.publish.channel=legacy'] : []),
@@ -215,6 +249,10 @@ if (legacy) {
       ...(dirOnly ? ['--dir'] : ['nsis']),
       '--x64',
       `-c.extraMetadata.version=${version}`,
+      // Онлайн-версия: своё имя/appId/ярлык, своя папка вывода, своё имя установщика и своё
+      // предупреждение для Windows 7/8 (win10-only-online.nsh — с именем онлайн-установщика)
+      ...onlineId,
+      ...(online ? ['-c.directories.output=release-online', ONLINE_ARTIFACT, '-c.nsis.include=win10-only-online.nsh'] : []),
       ...feedArgs,
       '--publish',
       publish && !dirOnly ? 'always' : 'never',
@@ -229,15 +267,15 @@ if (legacy) {
 // обновляться. Описания версий сверяются, чтобы не отправить программам чужой установщик
 if (releases) {
   try {
-    const legacyDir = join(DESKTOP, 'release-legacy')
-    const names = legacyAssets(version)
+    const legacyDir = join(DESKTOP, LEGACY_RELEASE_DIR)
+    const names = legacyAssets(version, SETUP_BASE)
     const missing = names.filter((n) => !existsSync(join(legacyDir, n)))
     if (missing.length) {
-      throw new Error(`Нет установщика для Windows 7 и 8 версии ${version}: ${missing.join(', ')}.\nСоберите его (npm run electron:build -- --legacy) и повторите выкладку. Выпуск остался черновиком — магазины его не видят.`)
+      throw new Error(`Нет установщика для Windows 7 и 8 версии ${version}: ${missing.join(', ')}.\nСоберите его (npm run electron:build -- --legacy${online ? ' --online' : ''}) и повторите выкладку. Выпуск остался черновиком — магазины его не видят.`)
     }
     const badLegacy = checkFeedFile(readFileSync(join(legacyDir, 'legacy.yml'), 'utf8'), { version, installer: names[0] })
     if (badLegacy) throw new Error(`legacy.yml не подходит: ${badLegacy}.`)
-    const badModern = checkFeedFile(readFileSync(join(DESKTOP, 'release', 'latest.yml'), 'utf8'), { version, installer: modernAssets(version)[0] })
+    const badModern = checkFeedFile(readFileSync(join(DESKTOP, RELEASE_DIR, 'latest.yml'), 'utf8'), { version, installer: modernAssets(version, SETUP_BASE)[0] })
     if (badModern) throw new Error(`latest.yml не подходит: ${badModern}.`)
     for (const n of names) {
       console.log(`Кладу в выпуск: ${n}`)
@@ -258,4 +296,4 @@ if (releases) {
   }
 }
 
-console.log(`\nГотово. Результат — в папке desktop/${legacy ? 'release-legacy' : 'release'}`)
+console.log(`\nГотово. Результат — в папке desktop/${legacy ? LEGACY_RELEASE_DIR : RELEASE_DIR}`)

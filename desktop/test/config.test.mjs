@@ -6,7 +6,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
 import { join } from 'node:path'
-import { FALLBACK_API, normalizeApiUrl, PRIMARY_API, readBuildConfig, resolveApiFallback, resolveApiUrl, serverOrigin } from '../src/config.mjs'
+import { FALLBACK_API, normalizeApiUrl, PRIMARY_API, readBuildConfig, resolveApiFallback, resolveApiUrl, resolveAppMode, serverOrigin } from '../src/config.mjs'
 
 test('адрес приводится к одному виду', () => {
   assert.equal(normalizeApiUrl('https://x.up.railway.app/api'), 'https://x.up.railway.app/api')
@@ -61,6 +61,27 @@ test('файл настроек сборки: нет файла или мусо�
   assert.deepEqual(readBuildConfig(join(dir, 'null.json')), {})
   fs.writeFileSync(join(dir, 'ok.json'), JSON.stringify({ apiUrl: 'https://x/api' }))
   assert.deepEqual(readBuildConfig(join(dir, 'ok.json')), { apiUrl: 'https://x/api' })
+})
+
+// ── Режим приложения: офлайн или онлайн ──
+
+test('режим зашит при сборке; поля нет — офлайн (офлайн-сборку флаг не трогает)', () => {
+  // Собранная программа берёт режим только из сборки (build-config.json)
+  assert.equal(resolveAppMode({ packaged: true, built: {} }), 'offline')
+  assert.equal(resolveAppMode({ packaged: true, built: { appMode: 'online' } }), 'online')
+  assert.equal(resolveAppMode({ packaged: true, built: { appMode: 'offline' } }), 'offline')
+  // Мусор в поле — безопасный откат на офлайн
+  assert.equal(resolveAppMode({ packaged: true, built: { appMode: 'ерунда' } }), 'offline')
+  // В собранной программе переменная окружения режим не меняет
+  assert.equal(resolveAppMode({ packaged: true, env: { FINMAX_APP_MODE: 'online' }, built: {} }), 'offline')
+})
+
+test('из исходников режим можно переключить переменной окружения', () => {
+  assert.equal(resolveAppMode({ packaged: false, env: { FINMAX_APP_MODE: 'online' }, built: {} }), 'online')
+  assert.equal(resolveAppMode({ packaged: false, env: { FINMAX_APP_MODE: 'offline' }, built: { appMode: 'online' } }), 'offline')
+  // Переменной нет — берётся из сборки, иначе офлайн
+  assert.equal(resolveAppMode({ packaged: false, env: {}, built: { appMode: 'online' } }), 'online')
+  assert.equal(resolveAppMode({ packaged: false, env: {}, built: {} }), 'offline')
 })
 
 // ── Запасной адрес сервера (1.6.5) ──

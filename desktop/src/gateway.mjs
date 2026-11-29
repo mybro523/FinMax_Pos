@@ -296,9 +296,12 @@ export function createGateway({
   // Магазин без интернета (1.6.0): открытый ключ кодов активации (из сборки) и код этого
   // компьютера — 5 байт и как его видит человек («XXXXX-XXXXX»)
   standalone = {},
-  // 1.7.0: все магазины без интернета (config.mjs, OFFLINE_ONLY): компьютер, работавший с
-  // сервером, переходит на работу без интернета при запуске
+  // 1.7.0: все магазины без интернета (config.mjs): компьютер, работавший с сервером, переходит
+  // на работу без интернета при запуске
   offlineOnly = false,
+  // Онлайн-версия (config.mjs appMode=online): компьютер работает только через сервер — способ
+  // работы сразу «с интернетом», офлайн-магазин здесь не заводят
+  onlineOnly = false,
   // Логотип магазина сменился (1.6.4) — экран покупателя показывает новый сразу
   onLogo = () => {},
   // Кассы по сети без интернета (1.7.0): порт, на котором главный слушает поиск (udpPort) —
@@ -1263,7 +1266,17 @@ export function createGateway({
       log.error('переход на работу без интернета не удался', e)
     }
   }
+  // Онлайн-версия: способ работы сразу «с интернетом» (appMode='cloud'), чтобы экран входа не
+  // предлагал выбор и не заводил офлайн-магазин — только вход в аккаунт на сервере
+  function toCloud() {
+    try {
+      if (appMode() !== 'cloud') setMeta(core, 'appMode', 'cloud')
+    } catch (e) {
+      log.error('переход на онлайн-режим не удался', e)
+    }
+  }
   if (offlineOnly) toStandalone()
+  else if (onlineOnly) toCloud()
   // Магазин без интернета — и код магазина 'local', и способ работы этого компьютера: магазин
   // сервера с таким кодом (сервер его больше не выдаёт, но мог выдать раньше) на компьютере,
   // работающем с сервером, обменивается с ним как обычно
@@ -1814,6 +1827,8 @@ export function createGateway({
         activation: activation(),
         // 1.7.0: способа работы не выбирают (всегда без интернета); код активации не нужен
         offlineOnly,
+        // Онлайн-версия: только вход в аккаунт на сервере — экран входа не показывает выбор режима
+        onlineOnly,
         codeRequired: solo.requireCode,
         // Касса магазина ('register') или главный компьютер (''); что с её главным — для экрана входа
         role: soloRole(),
@@ -1846,6 +1861,8 @@ export function createGateway({
       if (!['cloud', 'standalone', ''].includes(mode)) return { error: MESSAGES.notStandalone }
       // Все магазины без интернета — другого способа работы нет
       if (offlineOnly && mode !== 'standalone') return { error: MESSAGES.notStandalone }
+      // Онлайн-версия — только работа через сервер, способ не меняют
+      if (onlineOnly && mode !== 'cloud') return { error: MESSAGES.modeLocked }
       if (q(core, 'SELECT 1 FROM accounts LIMIT 1').get()) return { error: MESSAGES.modeLocked }
       setMeta(core, 'appMode', mode)
       return { ok: true, mode }

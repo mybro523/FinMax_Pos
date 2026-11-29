@@ -25,7 +25,7 @@ import { io } from 'socket.io-client'
 import { copyTime, createBackups, hostFolderOf, openOrRestore } from './backup.mjs'
 import { chooseDiskFolder, diskDue as diskDueOf, diskLabel, DISK_KEEP, DISK_ROOTS, writeDiskCopy } from './disk-backup.mjs'
 import { createBaseChooser } from './apibase.mjs'
-import { OFFLINE_ONLY, readBuildConfig, REQUIRE_CODE, resolveApiFallback, resolveApiUrl, resolveLicenceKey, resolveUpdateFeed, serverOrigin } from './config.mjs'
+import { readBuildConfig, REQUIRE_CODE, resolveApiFallback, resolveApiUrl, resolveAppMode, resolveLicenceKey, resolveUpdateFeed, serverOrigin } from './config.mjs'
 import { machineIdOf, readMachineGuid } from './machine.mjs'
 import { computerRawOf, formatComputer } from './local/licence-code.mjs'
 import { createGateway } from './gateway.mjs'
@@ -161,10 +161,14 @@ async function start() {
   log.info(`запуск: версия ${app.getVersion()}, ${DEV ? 'из исходников' : 'собранная программа'}`)
 
   const built = readBuildConfig(join(ROOT, 'build-config.json'))
-  // Без интернета (OFFLINE_ONLY): адреса сервера у программы нет вовсе — ни один запрос туда не
-  // уйдёт, даже по ошибке в коде (net.mjs без адреса отвечает отказом, не трогая сеть)
-  const apiUrl = OFFLINE_ONLY ? '' : resolveApiUrl({ packaged: app.isPackaged, env: process.env, built })
-  if (!apiUrl && !OFFLINE_ONLY) log.error('адрес сервера не задан — запросы к серверу работать не будут')
+  // Офлайн или онлайн — зашито при сборке (config.mjs resolveAppMode). Офлайн: адреса сервера у
+  // программы нет вовсе — ни один запрос туда не уйдёт, даже по ошибке в коде (net.mjs без адреса
+  // отвечает отказом, не трогая сеть). Онлайн: работа через сервер, как сайт.
+  const buildMode = resolveAppMode({ packaged: app.isPackaged, env: process.env, built })
+  const offlineOnly = buildMode === 'offline'
+  const onlineOnly = buildMode === 'online'
+  const apiUrl = offlineOnly ? '' : resolveApiUrl({ packaged: app.isPackaged, env: process.env, built })
+  if (!apiUrl && !offlineOnly) log.error('адрес сервера не задан — запросы к серверу работать не будут')
   const apiFallback = apiUrl ? resolveApiFallback({ packaged: app.isPackaged, env: process.env, built, apiUrl }) : ''
   const settings = createSettings({ file: join(userData, 'settings.json'), fs })
 
@@ -388,8 +392,9 @@ async function start() {
     // заводится ниже, поэтому — через переменную)
     onLogo: () => logoChanged(),
     standalone: { publicKey: licenceKey, computerRaw, computerCode: computerRaw ? formatComputer(computerRaw) : '', requireCode: REQUIRE_CODE },
-    // 1.7.0: все магазины без интернета — компьютер сам переходит на такую работу (config.mjs)
-    offlineOnly: OFFLINE_ONLY,
+    // Режим зашит при сборке (config.mjs resolveAppMode): офлайн — без сервера, онлайн — через сервер
+    offlineOnly,
+    onlineOnly,
     // Касса ищет главного компьютера на этом порту (при запуске из исходников проверка задаёт свой)
     lanPorts: { udpPort: (DEV && Number(process.env.FINMAX_LAN_UDP)) || undefined },
     // Фискальный принтер этой кассы: продажу и смену проводим через него, когда включён модуль
@@ -617,7 +622,7 @@ async function start() {
 
   gateway.resume()
   // Постоянное соединение с сервером — только у магазина с сервером
-  if (!OFFLINE_ONLY) realtime.start()
+  if (!offlineOnly) realtime.start()
   updater.start()
 
   // Раз в минуту: не вышел ли срок работы без связи; заодно окно получает свежий отсчёт

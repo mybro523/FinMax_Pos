@@ -63,7 +63,7 @@ function github({ releases = [], status = null } = {}) {
   return g
 }
 // Паузы между повторами в проверках не ждём — только записываем
-const make = (g, pauses = []) => createReleases({ owner: 'vladelec', repo: 'ustanovshchiki', token: TOKEN, fetchImpl: g.fetch, pause: async (ms) => void pauses.push(ms) })
+const make = (g, pauses = [], setupBase) => createReleases({ owner: 'vladelec', repo: 'ustanovshchiki', token: TOKEN, setupBase, fetchImpl: g.fetch, pause: async (ms) => void pauses.push(ms) })
 const asset = (name, size = 1000, state = 'uploaded') => ({ name, size, state })
 const full = (version) => expectedAssets(version).map((name) => asset(name))
 
@@ -172,6 +172,28 @@ test('в выпуске ждём обе программы: обычную (late
   assert.deepEqual(modernAssets('1.0.0'), ['FinMax-POS-Setup-1.0.0.exe', 'FinMax-POS-Setup-1.0.0.exe.blockmap', 'latest.yml'])
   assert.deepEqual(legacyAssets('1.0.0'), ['FinMax-POS-Setup-1.0.0-Windows-7-8.exe', 'FinMax-POS-Setup-1.0.0-Windows-7-8.exe.blockmap', 'legacy.yml'])
   assert.deepEqual(expectedAssets('1.0.0'), [...modernAssets('1.0.0'), ...legacyAssets('1.0.0')])
+})
+
+test('онлайн-версия: своё имя установщика, описания версий (latest/legacy.yml) те же — репозиторий другой', () => {
+  const base = 'FinMax-POS-Online-Setup'
+  assert.deepEqual(modernAssets('1.0.0', base), ['FinMax-POS-Online-Setup-1.0.0.exe', 'FinMax-POS-Online-Setup-1.0.0.exe.blockmap', 'latest.yml'])
+  assert.deepEqual(legacyAssets('1.0.0', base), ['FinMax-POS-Online-Setup-1.0.0-Windows-7-8.exe', 'FinMax-POS-Online-Setup-1.0.0-Windows-7-8.exe.blockmap', 'legacy.yml'])
+  assert.deepEqual(expectedAssets('1.0.0', base), [...modernAssets('1.0.0', base), ...legacyAssets('1.0.0', base)])
+})
+
+test('онлайн-выпуск открывается, только когда в нём онлайн-установщик (не офлайн-имя)', async () => {
+  const g = github()
+  const r = make(g)
+  await r.prepare('1.0.0')
+  const rel = g.releases[0]
+  // Положили офлайн-именованные файлы — онлайн-выпуск так не откроется
+  rel.assets.push(...expectedAssets('1.0.0').map((n) => ({ id: g.nextId++, ...asset(n) })))
+  await assert.rejects(() => make(g, [], 'FinMax-POS-Online-Setup').publish('1.0.0'), /не хватает файлов/)
+  // Кладём онлайн-именованные — открывается
+  for (const n of expectedAssets('1.0.0', 'FinMax-POS-Online-Setup')) {
+    rel.assets.push({ id: g.nextId++, ...asset(n) })
+  }
+  assert.equal((await make(g, [], 'FinMax-POS-Online-Setup').publish('1.0.0')).draft, false)
 })
 
 test('установщик для Windows 7 и 8 кладётся в черновик; без него выпуск не открывается', async () => {

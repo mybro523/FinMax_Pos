@@ -19,3 +19,7 @@ playwright-report
 
 # Установщик для Windows 7 и 8 (scripts/build.mjs --legacy)
 release-legacy
+
+# Установщики онлайн-версии (scripts/build.mjs --online [--legacy])
+release-online
+release-online-legacy
