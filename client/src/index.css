@@ -557,6 +557,9 @@ input::placeholder { color: var(--muted-2); }
 .kassa-table .kt-sum { white-space: nowrap; }
 .kassa-table .kt-upp-m { display: none; }
 .kassa-table .disc-input { width: 64px; }
+/* Упаковки набирают с клавиатуры (1.8.27): поле стоит между кнопками «−» и «+».
+   Уже поля скидки — иначе строка корзины стала бы заметно шире, а цифр здесь немного */
+.kassa-table .qty-ctrl .inp-qty { width: 54px; text-align: center; }
 /* Вес в колонке «Штук»: поле и единица рядом — «[ 2 ] кг» (1.5.11) */
 .kassa-table .ves-cell { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
 .kassa-table .ves-cell .disc-input { width: 72px; }
@@ -774,6 +777,8 @@ input::placeholder { color: var(--muted-2); }
   .kassa-table .qty-ctrl { gap: 6px; }
   .kassa-table .qty-ctrl button { width: 32px; height: 32px; }
   .kassa-table .disc-input { width: 64px; padding: 6px; font-size: 16px; }
+  /* На телефоне кнопки крупнее — полю упаковок хватает прежней ширины */
+  .kassa-table .qty-ctrl .inp-qty { width: 60px; }
   .kassa-table .ves-cell .disc-input { width: 80px; }
 }
 

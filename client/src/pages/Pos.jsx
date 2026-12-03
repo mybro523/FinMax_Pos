@@ -955,6 +955,14 @@ export default function Pos() {
     if (delta < 0 && empty) return remove(id)
     applyLine(id, it.qty + delta, it.pieces || 0)
   }
+  // Упаковки набирают с клавиатуры (1.8.27): нужно 300 — их печатают, а не щёлкают «+»
+  // триста раз. Больше, чем есть на складе, не пропустит applyLine — он же и скажет сколько.
+  // Поле очистили (пусто) — строка не удаляется: это середина набора, а не «ноль упаковок»
+  const changeQtyInput = (id, v) => {
+    if (looksLikeScan(v)) return bailOutScan()
+    const it = cart.find((i) => i.productId === id)
+    if (it) applyLine(id, Number(v) || 0, it.pieces || 0)
+  }
   const changePieces = (id, v) => {
     if (looksLikeScan(v)) return bailOutScan()
     const it = cart.find((i) => i.productId === id)
@@ -1793,7 +1801,22 @@ export default function Pos() {
                           ) : (
                             <div className="qty-ctrl" data-tour="pos.qty">
                               <button onClick={() => changeQty(i.productId, -1)} aria-label={t('Упаковкой меньше')}><LuMinus size={14} /></button>
-                              <b>{i.qty}</b>
+                              {/* Число набирают прямо здесь (1.8.27): 300 упаковок — это набрать,
+                                  а не триста раз нажать «+». Кнопки остаются для добавления по одной */}
+                              <NumberInput
+                                className="disc-input inp-qty"
+                                integer
+                                value={i.qty || ''}
+                                onChange={(e) => changeQtyInput(i.productId, e.target.value)}
+                                onKeyDown={(e) => onCellKey(e, i.productId)}
+                                onFocus={(e) => {
+                                  snapLine(i.productId)
+                                  e.target.select?.()
+                                }}
+                                placeholder="0"
+                                title={t('Сколько упаковок — можно набрать с клавиатуры')}
+                                aria-label={podpisKolva(i)}
+                              />
                               <button onClick={() => changeQty(i.productId, 1)} aria-label={t('Упаковкой больше')}><LuPlus size={14} /></button>
                             </div>
                           )}
