@@ -47,6 +47,11 @@ export class CreateArrivalDto {
   @IsOptional() @IsString() @MaxLength(64) shiftId?: string
   // Куда пришёл товар (1.8.0): в магазин (как прежде) или на свой склад
   @IsOptional() @IsIn(['shop', 'sklad']) place?: string
+  // ── Валюта накладной (1.8.26) ──
+  // Цены поставщика вводили в долларах: в items и в сумме уже пересчитанные сомони, а это
+  // пометка — по какой валюте и курсу считали. Пусто — приход в сомони, как раньше
+  @IsOptional() @IsIn(['', 'tjs', 'usd']) currency?: string
+  @IsOptional() @IsNumber() @Min(0) @Max(100000) rate?: number
 
   @IsArray()
   @ArrayMinSize(1)

@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Post, Query } from '@nestjs/common'
+import { Body, Controller, Delete, Get, Param, Post, Query } from '@nestjs/common'
 import { ReturnsService } from './returns.service'
 import { CurrentUser, Modul, Perm } from '../auth/decorators'
 import { PeriodQuery } from '../common/period'
@@ -21,5 +21,14 @@ export class ReturnsController {
 
   create(@Body() dto: CreateReturnDto, @CurrentUser() u: any) {
     return this.returns.create(dto, u?.tenantUserId)
+  }
+
+  // ── Удаление возврата (1.8.26) ──
+  // Ошибочный возврат убирают из истории активности: товар снимается с полки обратно,
+  // долг покупателя возвращается, смена пересчитывается сама
+  @Delete(':id')
+  @Perm('activity.view')
+  remove(@Param('id') id: string) {
+    return this.returns.remove(id)
   }
 }

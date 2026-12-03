@@ -1,4 +1,4 @@
-import { Body, Controller, ForbiddenException, Get, Post, Query } from '@nestjs/common'
+import { Body, Controller, Delete, ForbiddenException, Get, Param, Post, Query } from '@nestjs/common'
 import { SalesService } from './sales.service'
 import { CurrentUser, Perm } from '../auth/decorators'
 import { hasPerm } from '../auth/permissions'
@@ -25,5 +25,15 @@ export class SalesController {
       throw new ForbiddenException('Нет права давать скидку')
     }
     return this.sales.checkout(dto, u?.tenantUserId)
+  }
+
+  // ── Удаление чека (1.8.26) ──
+  // Ошибочный чек убирают из истории активности: товар возвращается на склад, долг
+  // покупателя снимается, смена пересчитывается сама. Право то же, что открывает журнал,
+  // — по умолчанию оно только у владельца
+  @Delete(':id')
+  @Perm('activity.view')
+  remove(@Param('id') id: string) {
+    return this.sales.remove(id)
   }
 }

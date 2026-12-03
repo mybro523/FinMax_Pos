@@ -2,7 +2,7 @@
 // строка для отправки. Запуск: npm test (в папке client)
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { discCost, discPct, lineFromProduct, lineUnits, linePacks, lineTotal, lineBase, lineRetail, summary, qtyText, packText, lineProblem, toItem, piecePrice, lastSupplierCost, retLineFromProduct, retLineSum, retSummary, retProblem, toRetItem } from '../src/lib/prihod.js'
+import { rateNum, usdToTjs, tjsToUsd, discCost, discPct, lineFromProduct, lineUnits, linePacks, lineTotal, lineBase, lineRetail, summary, qtyText, packText, lineProblem, toItem, piecePrice, lastSupplierCost, retLineFromProduct, retLineSum, retSummary, retProblem, toRetItem } from '../src/lib/prihod.js'
 
 const par = { id: 'par', name: 'Парацетамол', barcode: '4870001', category: 'Таблетки', unit: 'уп', unitsPerPack: 20, cost: 120, price: 150 }
 const voda = { id: 'voda', name: 'Вода', barcode: '4870002', unit: 'шт', unitsPerPack: 1, cost: 4, price: 6 }
@@ -133,4 +133,49 @@ test('возврат: «2 уп + 5 шт» × цена, больше остатк
   assert.equal(retProblem({ ...kg, qty: '0' }), 'укажите вес')
   assert.deepEqual(toRetItem(kg), { productId: 'sahar', name: 'Сахар', qty: 1, pieces: 500, unitsPerPack: 1000, price: 8 })
   assert.deepEqual(retSummary([l, kg]), { count: 2, packs: 3.75, total: 241.5 })
+})
+
+// ── Валюта накладной (1.8.26) ──
+// Поставщик выставил счёт в долларах: цены вводят в валюте, а в базу и во все расчёты
+// идут сомони по курсу. Проверяем именно деньги: что пересчёт точный и обратимый.
+test('курс: годится только положительный и в разумных пределах', () => {
+  assert.equal(rateNum('9.20'), 9.2)
+  assert.equal(rateNum('9,20'), 9.2, 'запятая — как точка')
+  assert.equal(rateNum(''), 0)
+  assert.equal(rateNum('0'), 0)
+  assert.equal(rateNum('-5'), 0)
+  assert.equal(rateNum('ерунда'), 0)
+  assert.equal(rateNum('1000000'), 0, 'заведомо не курс')
+})
+
+test('доллары → сомони и обратно: 100 по 9.20 = 920', () => {
+  assert.equal(usdToTjs(100, '9.20'), 920)
+  assert.equal(tjsToUsd(920, '9.20'), 100)
+  // До сотых, без хвостов двоичной арифметики
+  assert.equal(usdToTjs('12.35', '9.20'), 113.62)
+  // Без курса в сомони не пересчитать — ноль, а не бесконечность
+  assert.equal(usdToTjs(100, ''), 0)
+  assert.equal(tjsToUsd(100, '0'), 0)
+})
+
+test('накладная в долларах: строка считается в сомони по курсу, итог сходится', () => {
+  const rate = '9.20'
+  // Вписали $12.50 за упаковку — в строке лежит пересчёт в сомони
+  const l = line(par, { qty: '3', usd: '12.50', base: String(usdToTjs('12.50', rate)) })
+  assert.equal(l.base, '115')
+  assert.equal(lineTotal(l), 345, '3 упаковки по 115 сомони')
+  // Поправили курс — строка пересчитывается от введённых долларов, а не от сомони
+  const re = { ...l, base: String(usdToTjs(l.usd, '10')) }
+  assert.equal(lineTotal(re), 375)
+  // Со скидкой поставщика: сначала сомони по курсу, потом скидка
+  assert.equal(lineTotal({ ...l, disc: '10' }), 310.5)
+})
+
+test('переключение валюты не меняет сумму: сомони → доллары → сомони', () => {
+  const rate = '9.20'
+  const l = line(voda, { qty: '10', base: '46' })
+  const usd = String(tjsToUsd(l.base, rate)) // в долларах — 5
+  assert.equal(usd, '5')
+  const back = { ...l, usd, base: String(usdToTjs(usd, rate)) }
+  assert.equal(lineTotal(back), lineTotal(l), 'итог строки тот же')
 })

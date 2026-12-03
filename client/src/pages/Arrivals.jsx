@@ -402,6 +402,10 @@ export default function Arrivals() {
                           {a.payMethod === 'cash' && <div className="tag-cat">{t('оплачен из кассы')}</div>}
                           {a.payMethod === 'own' && <div className="tag-cat">{t('наличными')}</div>}
                           {a.payMethod === 'card' && <div className="tag-cat">{t('картой')}</div>}
+                          {/* Накладная была в долларах (1.8.26): суммы пересчитаны в сомони по этому курсу */}
+                          {a.currency === 'usd' && num(a.rate) > 0 && (
+                            <div className="tag-cat" data-testid="arr-usd">$ · {t('курс')} {num(a.rate)}</div>
+                          )}
                         </td>
                         <td className="num" data-label={t('Позиций')}>{(a.items || []).length}</td>
                         <td className="num" data-label={t('Сумма')}><b>{money(a.total)}</b></td>

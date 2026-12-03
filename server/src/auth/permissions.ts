@@ -94,6 +94,8 @@ export const PERMISSION_GROUPS: PermissionGroup[] = [
       ['settings.print', 'Настройки: печать и данные чека'],
       ['settings.devices', 'Настройки: кассы и устройства'],
       ['settings.backup', 'Настройки: резервная копия'],
+      // История активности (1.8.26): кто что делал в магазине и удаление ошибочных записей
+      ['activity.view', 'Настройки: история активности'],
       ['profile.password', 'Настройки: сменить свой пароль'],
     ],
   },
@@ -124,13 +126,15 @@ export const ROLE_PRESETS: { name: string; description: string; permissions: str
   {
     name: 'Заведующий',
     description: 'Склад, финансы и настройки магазина, кроме резервной копии и устройств',
-    permissions: ALL_PERMISSIONS.filter((k) => k !== 'settings.backup' && k !== 'settings.devices'),
+    // История активности даёт удалять чеки и документы — это только для владельца
+    permissions: ALL_PERMISSIONS.filter((k) => k !== 'settings.backup' && k !== 'settings.devices' && k !== 'activity.view'),
   },
   {
     name: 'Наблюдатель',
     description: 'Только просмотр: панель, журналы и отчёты без права что-либо менять',
     // Свой пароль наблюдатель меняет сам: это не действие с данными магазина
-    permissions: ALL_PERMISSIONS.filter((k) => k.endsWith('.view') || k === 'shift.others' || k === 'profile.password'),
+    // activity.view хоть и оканчивается на «.view», но через неё удаляют документы — наблюдателю нельзя
+    permissions: ALL_PERMISSIONS.filter((k) => (k.endsWith('.view') && k !== 'activity.view') || k === 'shift.others' || k === 'profile.password'),
   },
 ]
 

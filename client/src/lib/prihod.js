@@ -32,6 +32,25 @@ export const n2 = (v) => NF.format(kop(v))
 // Проценты — с запятой, как пишут по-русски: «13,06%»
 export const pct = (v) => `${NF.format(kop(v))}%`
 
+// ── Валюта накладной (1.8.26) ──
+// Накладную поставщика бывает удобно вбивать в долларах. В базе и во всех расчётах —
+// всегда сомони: валюта с курсом только пересчитывают то, что вводят. У строки рядом с
+// ценой в сомони (base) лежит и введённое в долларах (usd) — поэтому, когда курс
+// поправят, цены всех строк пересчитываются заново, а не остаются по старому курсу.
+export const CURRENCIES = ['tjs', 'usd']
+export const MAX_RATE = 100000
+// Курс: больше нуля и в разумных пределах. Негодный — ноль (пересчёта нет)
+export const rateNum = (v) => {
+  const n = num(v)
+  return n > 0 && n <= MAX_RATE ? n : 0
+}
+// Доллары → сомони и обратно. Курса нет — ноль: цену в сомони без курса не получить
+export const usdToTjs = (usd, rate) => kop(Math.max(0, num(usd)) * rateNum(rate))
+export const tjsToUsd = (tjs, rate) => {
+  const r = rateNum(rate)
+  return r > 0 ? kop(Math.max(0, num(tjs)) / r) : 0
+}
+
 // Скидка поставщика, % — от 0 до 100, до сотых
 export const discPct = (disc) => kop(clamp(num(disc), 0, 100))
 
@@ -81,6 +100,8 @@ export function lineFromProduct(p, { disc = '' } = {}) {
     qty: '1',
     pieces: '',
     base: String(Number(p.cost) || ''),
+    // Накладная в долларах: что вписали в валюте (пусто — вводили в сомони)
+    usd: '',
     disc: disc === '' || disc === null || disc === undefined ? '' : String(disc),
     price: String(Number(p.price) || ''),
     price0: Number(p.price) || 0,

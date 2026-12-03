@@ -29,6 +29,12 @@ export function createArrival(ctx, raw) {
   const paidCashAsked = c.num(dto.paidCash, 'paidCash', { optional: true, max: MAX_MONEY })
   // Куда пришёл товар (1.8.0): в магазин (на полку) или на склад магазина
   const place = c.oneOf(dto.place ?? 'shop', 'place', ['shop', 'sklad'])
+  // ── Валюта накладной (1.8.26) ──
+  // Цены вводили в долларах: сюда они приходят уже пересчитанными в сомони, а валюта с
+  // курсом остаётся пометкой на документе. Без доллара курс не храним
+  const currency = c.oneOf(dto.currency ?? '', 'currency', ['', 'tjs', 'usd']) === 'usd' ? 'usd' : ''
+  const rateAsked = c.num(dto.rate, 'rate', { optional: true, max: 100000 })
+  const rate = currency === 'usd' && rateAsked > 0 ? rateAsked : null
   const items = c.list(dto.items, 'items').map((it, n) => ({
     productId: c.str(it?.productId, `items.${n}.productId`),
     // Целые упаковки (у весового товара без мешка — килограммы); ноль допустим при pieces > 0
@@ -200,6 +206,9 @@ export function createArrival(ctx, raw) {
       supplierId: sup?.id ?? null,
       debt,
       payMethod,
+      // Валюта накладной — пометкой: суммы документа уже в сомони
+      currency,
+      rate,
       paidCash,
       shiftId: paidShiftId,
       userId: ctx.user.id,

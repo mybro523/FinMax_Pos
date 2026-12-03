@@ -14,6 +14,7 @@ import { createArrival } from '../src/local/ops/arrival.mjs'
 import { createCustomer, payDebt } from '../src/local/ops/customer.mjs'
 import { addDeferred, removeDeferred } from '../src/local/ops/deferred.mjs'
 import { createReturn } from '../src/local/ops/return.mjs'
+import { deleteReturn, deleteSale } from '../src/local/ops/docdelete.mjs'
 import { checkout } from '../src/local/ops/sale.mjs'
 import { closeShift, openShift } from '../src/local/ops/shift.mjs'
 import { createWriteOff } from '../src/local/ops/writeoff.mjs'
@@ -473,7 +474,7 @@ test('приход: партия со сроком, средневзвешенн
       ['Бинт', 10, 5, true],
     ],
   )
-  assert.deepEqual(Object.keys(arrival), ['id', 'date', 'place', 'supplier', 'supplierId', 'debt', 'payMethod', 'paidCash', 'shiftId', 'userId', 'user', 'total', 'items'])
+  assert.deepEqual(Object.keys(arrival), ['id', 'date', 'place', 'supplier', 'supplierId', 'debt', 'payMethod', 'currency', 'rate', 'paidCash', 'shiftId', 'userId', 'user', 'total', 'items'])
 
   const list = productsList(db, NOW)
   const par = list.find((p) => p.id === 'par')
@@ -831,4 +832,92 @@ test('сверка с сервером заменяет его документ�
   applySnapshot(db, { sales: [{ ...fromServer(mine.id, mine.date), total: 999 }] }, { now: NOW })
   assert.equal(listDocs(db, 'sale').find((s) => s.id === mine.id).total, 150)
   assert.equal(row(db, 'SELECT sync FROM docs WHERE id = ?', mine.id).sync, 'pending')
+})
+
+// ── Валюта накладной (1.8.26) ──
+// Цены поставщика вводят в долларах, но в кассу приходят уже пересчитанные сомони:
+// валюта с курсом остаётся пометкой на документе и ни на что в расчётах не влияет
+test('приход в долларах: суммы в сомони, валюта и курс — пометкой', () => {
+  const { db } = apteka()
+  const a = createArrival(ctx(db), {
+    supplier: 'Опт-Маркет',
+    currency: 'usd',
+    rate: 9.2,
+    // $12.50 по 9.20 окно уже пересчитало в 115 сомони
+    items: [{ productId: 'par', qty: 2, cost: 115 }],
+  })
+  assert.equal(a.currency, 'usd')
+  assert.equal(a.rate, 9.2)
+  assert.equal(a.total, 230, 'итог — в сомони, как у любого прихода')
+  assert.equal(a.items[0].cost, 115)
+})
+
+test('приход в сомони: пометки о валюте нет, курс не хранится', () => {
+  const { db } = apteka()
+  const a = createArrival(ctx(db), { supplier: 'Опт-Маркет', items: [{ productId: 'par', qty: 1, cost: 100 }] })
+  assert.equal(a.currency, '')
+  assert.equal(a.rate, null)
+  // Курс без доллара не хранится, даже если его прислали
+  const b = createArrival(ctx(db), { supplier: 'Опт-Маркет', rate: 9.2, items: [{ productId: 'par', qty: 1, cost: 100 }] })
+  assert.equal(b.currency, '')
+  assert.equal(b.rate, null)
+})
+
+// ── Удаление чека и возврата из истории активности (1.8.26) ──
+// Ошибочный чек убирают совсем: товар возвращается на полку, долг покупателя снимается.
+// Это денежная операция, поэтому проверяем числа, а не только «не упало».
+test('удаление чека: товар возвращается на полку, чека больше нет', () => {
+  const { db } = apteka()
+  const c = ctx(db)
+  const bylo = stockOf(db, 'nur')[0]
+  const sale = checkout(c, { payment: 'cash', items: [{ productId: 'nur', qty: 2 }] })
+  assert.equal(stockOf(db, 'nur')[0], bylo - 2)
+
+  assert.deepEqual(deleteSale(c, sale.id), { ok: true, id: sale.id })
+  assert.equal(stockOf(db, 'nur')[0], bylo, 'остаток вернулся к прежнему')
+  assert.equal(listDocs(db, 'sale', {}).find((s) => s.id === sale.id), undefined, 'чека в журнале нет')
+})
+
+test('удаление чека в долг: долг покупателя снимается', () => {
+  const { db } = apteka()
+  const c = ctx(db)
+  createCustomer(c, { name: 'Карим', phone: '900000001' })
+  const kid = customersList(db).find((x) => x.name === 'Карим').id
+  const sale = checkout(c, { payment: 'debt', customerId: kid, items: [{ productId: 'nur', qty: 1 }] })
+  const dolg = customersList(db).find((x) => x.id === kid).debt
+  assert.ok(dolg > 0, 'долг появился')
+
+  deleteSale(c, sale.id)
+  assert.equal(customersList(db).find((x) => x.id === kid).debt, 0, 'долг снят полностью')
+})
+
+test('чек с возвратом удалить нельзя — сначала возврат', () => {
+  const { db } = apteka()
+  const c = ctx(db)
+  const sale = checkout(c, { payment: 'cash', items: [{ productId: 'nur', qty: 2 }] })
+  createReturn(c, { saleId: sale.id, refund: 'cash', items: [{ productId: 'nur', units: 1, restock: true }] })
+  refused(() => deleteSale(c, sale.id), 400, 'По этому чеку оформлен возврат — сначала удалите возврат, иначе он останется сам по себе')
+})
+
+test('удаление возврата: товар снимается с полки обратно', () => {
+  const { db } = apteka()
+  const c = ctx(db)
+  const bylo = stockOf(db, 'nur')[0]
+  const sale = checkout(c, { payment: 'cash', items: [{ productId: 'nur', qty: 2 }] })
+  const ret = createReturn(c, { saleId: sale.id, refund: 'cash', items: [{ productId: 'nur', units: 1, restock: true }] })
+  assert.equal(stockOf(db, 'nur')[0], bylo - 1, 'одну вернули на полку')
+
+  deleteReturn(c, ret.id)
+  assert.equal(stockOf(db, 'nur')[0], bylo - 2, 'возврат отменён — на полке снова меньше')
+  // Теперь и чек удаляется: возврата по нему больше нет
+  deleteSale(c, sale.id)
+  assert.equal(stockOf(db, 'nur')[0], bylo)
+})
+
+test('удалённого чека нет — второй раз не удалить', () => {
+  const { db } = apteka()
+  const c = ctx(db)
+  const sale = checkout(c, { payment: 'cash', items: [{ productId: 'nur', qty: 1 }] })
+  deleteSale(c, sale.id)
+  refused(() => deleteSale(c, sale.id), 404, 'Чек не найден')
 })

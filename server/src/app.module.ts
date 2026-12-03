@@ -31,6 +31,7 @@ import { ProductTypesModule } from './producttypes/product-types.module'
 import { ShopModule } from './shop/shop.module'
 import { ResetModule } from './reset/reset.module'
 import { ChangeEventsInterceptor } from './events/change-events.interceptor'
+import { ActivityModule } from './activity/activity.module'
 import { FreshnessInterceptor } from './events/freshness.interceptor'
 import { AuthGuard } from './auth/auth.guard'
 import { TenantContextMiddleware } from './auth/tenant-context.middleware'
@@ -44,6 +45,7 @@ import { AppController } from './app.controller'
     // Данные самого магазина лежат отдельно, в своей схеме — см. prisma/admin/schema.prisma
     AdminModule,
     AuthModule,
+    ActivityModule,
     UsersModule,
     RolesModule,
 

@@ -13,6 +13,8 @@
 // время; нет связи — касса считает по своим журналам (FALLBACK ниже). Чего здесь нет
 // вовсе (сотрудники, пересчёт остатков, резервная копия), уходит на сервер.
 import { hasPerm } from './accounts.mjs'
+import { listActivity } from './activity.mjs'
+import { deleteReturn, deleteSale } from './ops/docdelete.mjs'
 import { cleanModulesOff } from './moduli.mjs'
 import { categoriesList, productTypesList, customersList, deferredList, productByBarcode, productsList, productView1 } from './catalog.mjs'
 import { forbidden, notFound, q } from './db.mjs'
@@ -160,6 +162,13 @@ const ROUTES = [
   ['GET', /^\/writeoffs$/, modul(['writeoffs', 'salesReport', 'opu', 'dashboard'], perm(['writeoffs.view', 'reports.view', 'dashboard.view'], journal('writeoff')))],
   ['GET', /^\/payments$/, journal('payment')],
   // Расходы — деньги магазина и его чистая прибыль: только владельцу, как и на сервере
+  // История активности (1.8.26): журнал всего, что делали на этой кассе. Право то же, что
+  // открывает раздел в настройках, — по умолчанию оно только у владельца
+  ['GET', /^\/activity$/, perm(['activity.view'], (ctx) => listActivity(ctx.db, ctx.query))],
+  // Удаление чека и возврата из истории активности (1.8.26). У магазина без интернета правда
+  // здесь — откатываем сами; у магазина с сервером это делает он (там тот же откат по партиям)
+  ['DELETE', /^\/sales\/([^/]+)$/, perm(['activity.view'], (ctx) => (ctx.standalone ? deleteSale(ctx, ctx.params[0]) : { __remote: true }))],
+  ['DELETE', /^\/returns\/([^/]+)$/, perm(['activity.view'], (ctx) => (ctx.standalone ? deleteReturn(ctx, ctx.params[0]) : { __remote: true }))],
   ['GET', /^\/expenses$/, modul(['expenses', 'salesReport', 'opu'], perm(['expenses.view', 'reports.view'], journal('expense')))],
   ['GET', /^\/expenses\/cash-sources$/, perm(['expenses.create'], (ctx) => cashSources(ctx.db, ctx.deviceId))],
   ['GET', /^\/expense-categories$/, perm(['expenses.view', 'expenses.create', 'settings.expenseCategories'], (ctx) => expenseCategoriesList(ctx.db))],

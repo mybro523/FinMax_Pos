@@ -48,6 +48,7 @@ import { fiscalHuman } from './local/fiskal/messages.mjs'
 import { confirmLicence, hasLicence, licenceOf, licenceTerms, sealStatus, sealTerms, touchLicence } from './local/licence.mjs'
 import { ApiError, getMeta, inTx, newId, openDb, q, setMeta } from './local/db.mjs'
 import { getDoc, putDoc } from './local/docs.mjs'
+import { logActivity } from './local/activity.mjs'
 import { REJECTED_SALE } from './local/ops/return.mjs'
 import {
   ackOp,
@@ -3940,6 +3941,14 @@ export function createGateway({
       if (e instanceof ApiError) return refuse(e.status, e.messages || e.message)
       log.error(`локальный запрос ${req.method} ${req.path.split('?')[0]} не выполнен`, e)
       return refuse(500, MESSAGES.broken)
+    }
+
+    // ── История активности (1.8.26) ──
+    // Одна точка на все действия кассы: что сделали, кто и когда. Удалили документ —
+    // его строки снимаются, чтобы следов не осталось. Журнал вспомогательный: ошибки
+    // он глотает внутри, продажа из-за него упасть не должна
+    if (req.method !== 'GET' && !(data && (data.__remote || data.__deep))) {
+      logActivity(ph.db, { method: req.method, route, body, data, user: ctx.user, now: ctx.now, log })
     }
 
     if (standaloneShop) {

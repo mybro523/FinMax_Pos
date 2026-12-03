@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   LuBanknote, LuCreditCard, LuClock, LuCalculator, LuTrash2, LuScanLine, LuPackagePlus, LuEraser,
-  LuPlus, LuCheck, LuListChecks, LuReceipt, LuSearch, LuRotateCcw, LuStore, LuWarehouse,
+  LuPlus, LuCheck, LuListChecks, LuReceipt, LuSearch, LuRotateCcw, LuStore, LuWarehouse, LuDollarSign,
 } from 'react-icons/lu'
 import { useToast, useDialog } from '../../components/ui'
 import { useTelefon } from '../../components/StickyBar'
@@ -27,8 +27,9 @@ import { retyped } from '../../lib/pick'
 import {
   lineFromProduct, lineCost, lineTotal, lineRetail, lineUnits, summary, qtyText, packText, lineProblem, toItem,
   piecePrice, ownPiece, pieceChanged, discCost, n2, pct, num, packFromField, packField, withPack, packChanged, packAsk, kop,
+  rateNum, tjsToUsd,
 } from '../../lib/prihod'
-import { usePrihod, setPrihod, setForm, setPay, resetDraft, blankForm } from './store'
+import { usePrihod, setPrihod, setForm, setPay, resetDraft, blankForm, setCur, setRate, setUsdPrice } from './store'
 import { SupplierPick } from './SupplierPick'
 import ProductPick, { kPolyuShtrihkoda } from './ProductPick'
 
@@ -63,6 +64,13 @@ export default function NewArrival({ products, suppliers, onSaved }) {
   const { lines, form, checked, sub } = st
   const sup = suppliers.find((s) => s.id === st.supplierId) || null
   const s = useMemo(() => summary(lines), [lines])
+
+  // ── Валюта накладной (1.8.26) ──
+  // Накладную поставщика можно вбивать в долларах: в базу всё равно уходят сомони по
+  // курсу. Поэтому у строки рядом с ценой в сомони лежит и введённое в валюте — поправят
+  // курс, и цены пересчитаются все разом, а не останутся по старому
+  const vUsd = st.cur === 'usd'
+  const kurs = rateNum(st.rate)
 
   const scanRef = useRef(null)
   const nameRef = useRef(null)
@@ -117,13 +125,13 @@ export default function NewArrival({ products, suppliers, onSaved }) {
   // проведении прихода карточка получит её (lib/prihod, toItem → packChanged)
   const packedLine = baseLine && !nov && form.pack !== null && form.pack !== undefined ? withPack(baseLine, packFromField(form.pack, baseLine.ves)) : baseLine
   const draft = packedLine
-    ? { ...packedLine, qty: form.qty, pieces: form.pieces, base: form.base, disc: form.disc, price: form.price, piece: form.piece, expiryDate: form.expiryDate, packScale: form.packScale }
+    ? { ...packedLine, qty: form.qty, pieces: form.pieces, base: form.base, usd: form.usd, disc: form.disc, price: form.price, piece: form.piece, expiryDate: form.expiryDate, packScale: form.packScale }
     : null
 
   function editLine(l) {
     setPrihod({
       sub: 'add',
-      form: { ...blankForm(), productId: l.productId, code: l.barcode || '', q: l.name, qty: l.qty, pieces: l.pieces, base: l.base, disc: l.disc, price: l.price, price0: l.price0, piece: l.piece ?? '', piece0: l.piece0 ?? null, mk: null, expiryDate: l.expiryDate, editKey: l.key, pack: packField(uppOf(l), l.ves), qtyTouched: true, packScale: l.packScale ?? null },
+      form: { ...blankForm(), productId: l.productId, code: l.barcode || '', q: l.name, qty: l.qty, pieces: l.pieces, base: l.base, usd: l.usd ?? '', disc: l.disc, price: l.price, price0: l.price0, piece: l.piece ?? '', piece0: l.piece0 ?? null, mk: null, expiryDate: l.expiryDate, editKey: l.key, pack: packField(uppOf(l), l.ves), qtyTouched: true, packScale: l.packScale ?? null },
     })
     setFocusQty((n) => n + 1)
   }
@@ -139,7 +147,9 @@ export default function NewArrival({ products, suppliers, onSaved }) {
     }
     const disc = st.discAll ? form.disc : ''
     const l = lineFromProduct(p, { disc })
-    setForm({ productId: p.id, code: p.barcode || '', q: p.name, qty: l.qty, pieces: '', base: l.base, disc, price: l.price, price0: l.price0, piece: l.piece, piece0: l.piece0, mk: null, expiryDate: '', editKey: '', nov: false, pack: null, qtyTouched: false, packScale: null, recipe: [] })
+    // Накладная в долларах: прежнюю закупочную (она в сомони) показываем в валюте по курсу
+    const usd = vUsd && kurs > 0 ? String(tjsToUsd(l.base, st.rate)) : ''
+    setForm({ productId: p.id, code: p.barcode || '', q: p.name, qty: l.qty, pieces: '', base: l.base, usd, disc, price: l.price, price0: l.price0, piece: l.piece, piece0: l.piece0, mk: null, expiryDate: '', editKey: '', nov: false, pack: null, qtyTouched: false, packScale: null, recipe: [] })
     beepOk()
     setFocusQty((n) => n + 1)
   }
@@ -196,6 +206,8 @@ export default function NewArrival({ products, suppliers, onSaved }) {
     }
     // Упаковку набирают заново — прежний ответ «за что были цены» уже не про неё
     if (key === 'pack' && form.packScale) return setForm({ pack: v, ...unscaled(), packScale: null })
+    // Цену вводят в долларах (1.8.26): рядом сразу кладём пересчёт в сомони — считается по нему
+    if (key === 'usd') return setUsdPrice(v)
     setForm({ [key]: v, ...(key === 'qty' || key === 'pieces' ? { qtyTouched: true } : {}) })
   }
 
@@ -606,9 +618,19 @@ export default function NewArrival({ products, suppliers, onSaved }) {
                   </div>
                 </div>
                 <div className="prh-f">
-                  <label className={draft && String(form.base).trim() === '' ? 'req' : ''}>{t('Цена поставщика')}<span className="prh-star" aria-hidden="true">*</span></label>
+                  <label className={draft && String(vUsd ? form.usd : form.base).trim() === '' ? 'req' : ''}>
+                    {vUsd ? `${t('Цена поставщика')}, $` : t('Цена поставщика')}<span className="prh-star" aria-hidden="true">*</span>
+                  </label>
                   <div className="prh-ctl">
-                    <NumberInput className="prh-num" value={form.base} onChange={numField('base')} onKeyDown={onEnter} disabled={!draft} placeholder="0" aria-label={t('Цена поставщика')} />
+                    {/* Накладная в долларах: вводят валюту, а в базу уходит пересчёт в сомони */}
+                    {vUsd ? (
+                      <NumberInput className="prh-num" value={form.usd} onChange={numField('usd')} onKeyDown={onEnter} disabled={!draft} placeholder="0" aria-label={`${t('Цена поставщика')}, $`} data-testid="prh-usd" />
+                    ) : (
+                      <NumberInput className="prh-num" value={form.base} onChange={numField('base')} onKeyDown={onEnter} disabled={!draft} placeholder="0" aria-label={t('Цена поставщика')} />
+                    )}
+                    {draft && vUsd && (kurs > 0
+                      ? <span className="prh-note" data-testid="prh-v-somoni">= <b>{money(num(form.base))}</b></span>
+                      : <span className="prh-note prh-need-rate">{t('Укажите курс доллара')}</span>)}
                     {/* Цена поставщика со скидкой — именно она станет закупочной на складе */}
                     {draft && <span className="prh-note">{t('включая скидку')}: <b>{money(discCost(form.base, form.disc))}</b></span>}
                   </div>
@@ -997,6 +1019,8 @@ function FinishPanel({ suppliers, sup, total, lines, dialog, toast, onSaved, edi
         return editLine(l)
       }
     }
+    // Накладная в долларах без курса: цены в сомони не посчитать — приход не проводим
+    if (st.cur === 'usd' && !rateNum(st.rate)) return toast(tr('Укажите курс доллара'), 'err')
     if (!method) return toast(tr('Выберите, чем заплатили поставщику'), 'err')
     if ((method === 'cash' || method === 'debt') && !sup) return toast(tr('Для этого способа выберите поставщика из справочника'), 'err')
     const debt = method === 'debt' ? Math.max(0, total - Math.max(0, Number(paid) || 0)) : 0
@@ -1015,6 +1039,8 @@ function FinishPanel({ suppliers, sup, total, lines, dialog, toast, onSaved, edi
         supplier: sup?.name || '',
         supplierId: sup?.id || '',
         debt,
+        // Валюта накладной — пометкой на документе: суммы уже пересчитаны в сомони
+        ...(st.cur === 'usd' ? { currency: 'usd', rate: rateNum(st.rate) } : {}),
         items: lines.map(toItem),
       }).catch((e) => toast(e.message, 'err'))
       toast(naSklad ? tr('Приход оприходован на склад') : tr('Приход оприходован, склад пополнен'))
@@ -1048,6 +1074,8 @@ function FinishPanel({ suppliers, sup, total, lines, dialog, toast, onSaved, edi
             tour="af.supplier"
             canAdd={can('suppliers.edit')}
           />
+          {/* Валюта накладной (1.8.26): доллар с курсом — только для ввода цен поставщика */}
+          <CurrencyBlock />
           <PayBlock tills={tills} total={total} canDebt={can('arrivals.debt')} tour="af.credit" />
           {/* Куда кладётся товар (1.8.0): в магазин — на продажу; на склад — в запас */}
           <KudaBlock />
@@ -1055,6 +1083,10 @@ function FinishPanel({ suppliers, sup, total, lines, dialog, toast, onSaved, edi
         <div className="prh-finish-total">
           <span>{t('К оплате поставщику')}</span>
           <b>{money(total)}</b>
+          {/* Накладная в долларах: рядом — сколько это в валюте по курсу (платим-то в ней) */}
+          {st.cur === 'usd' && rateNum(st.rate) > 0 && (
+            <span className="prh-note" data-testid="prh-total-usd">${n2(tjsToUsd(total, st.rate))} · {t('курс')} {n2(rateNum(st.rate))}</span>
+          )}
           {st.kuda === 'sklad' && can('sklad.view') && <span className="badge low" data-testid="prh-na-sklad" style={{ alignSelf: 'flex-start' }}>{t('Товар — на склад')}</span>}
           <small>{lines.length} {t('поз.')}{sup ? ` · ${sup.name}` : ''}</small>
           <button type="button" className="btn green big" data-tour="af.submit" disabled={!lines.length} onClick={submit}>
@@ -1108,6 +1140,45 @@ export function KudaBlock() {
 // Четыре кнопки: из кассы (деньги уходят из ящика открытой смены — записывается
 // оплата поставщику и попадает в Z-отчёт), наличными мимо кассы, картой, в долг
 // (с полем «оплачено сейчас»; оплаченную часть тоже можно взять из ящика)
+// ── Валюта накладной (1.8.26) ──
+// Поставщик выставил счёт в долларах: цены вбивают в валюте, а в базу идут сомони по курсу.
+// Валюта только у прихода — остатки, продажи, долги и отчёты везде в сомони
+function CurrencyBlock() {
+  const t = useT()
+  const st = usePrihod()
+  const usd = st.cur === 'usd'
+  const kurs = rateNum(st.rate)
+  const KNOPKI = [['tjs', t('Сомони'), LuBanknote], ['usd', t('Доллар'), LuDollarSign]]
+  return (
+    <div style={{ margin: '4px 0 4px' }} data-testid="prh-currency">
+      <label style={{ display: 'block', fontSize: 13, color: 'var(--muted)', marginBottom: 6 }}>{t('Валюта накладной')}</label>
+      <div className="arr-pay">
+        {KNOPKI.map(([key, label, Icon]) => (
+          <button
+            key={key}
+            type="button"
+            className={'arr-pay-btn' + (st.cur === key ? ' active' : '')}
+            onClick={() => setCur(key)}
+            data-testid={`cur-${key}`}
+          >
+            <Icon size={16} />
+            <span>{label}</span>
+          </button>
+        ))}
+      </div>
+      {usd && (
+        <div className="field" style={{ maxWidth: 220, marginTop: 8, marginBottom: 0 }}>
+          <label>{t('Курс доллара')}</label>
+          <NumberInput value={st.rate} placeholder="9.20" onChange={(e) => setRate(e.target.value)} aria-label={t('Курс доллара')} data-testid="cur-rate" />
+        </div>
+      )}
+      {usd && (kurs > 0
+        ? <div className="arr-pay-hint" data-testid="cur-hint">{t('Цены поставщика вводятся в долларах — в базу идут сомони по курсу')} <b>{n2(kurs)}</b></div>
+        : <div className="arr-pay-hint">{t('Укажите курс доллара')}</div>)}
+    </div>
+  )
+}
+
 function PayBlock({ tills, total, canDebt, tour }) {
   const st = usePrihod()
   const { method, paid, fromCash, sourceId } = st.pay

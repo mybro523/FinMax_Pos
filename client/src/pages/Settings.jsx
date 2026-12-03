@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } fr
 import { useLocation } from 'react-router-dom'
 import {
   LuShoppingCart, LuPackagePlus, LuCreditCard, LuClipboardList, LuTrendingUp, LuServer, LuRefreshCw,
-  LuKeyRound, LuUser, LuPalette, LuLanguages, LuSun, LuMoon, LuDatabaseBackup, LuDownload, LuTriangleAlert,
+  LuKeyRound, LuUser, LuHistory, LuPalette, LuLanguages, LuSun, LuMoon, LuDatabaseBackup, LuDownload, LuTriangleAlert,
   LuTags, LuPlus, LuPencil, LuTrash2, LuUpload, LuShapes, LuArrowUp,
   LuCalendarClock, LuHandCoins, LuQrCode, LuReceiptText, LuMonitorSmartphone, LuWallet, LuCoins, LuType,
 } from 'react-icons/lu'
@@ -20,6 +20,7 @@ import { useTheme, setTheme } from '../lib/theme'
 import DevicesPanel from '../components/DevicesPanel'
 import PrintPanel from '../components/PrintPanel'
 import FiskalPanel from '../components/FiskalPanel'
+import ActivityPanel from '../components/ActivityPanel'
 import LabelPrinterPanel from '../components/LabelPrinterPanel'
 import CustomerScreenPanel from '../components/CustomerScreenPanel'
 import PokupatelPanel from '../components/PokupatelPanel'
@@ -202,6 +203,8 @@ export default function Settings() {
     // Размер шрифта — настройка этого компьютера, всем (1.7.7)
     { id: 'shrift', label: 'Шрифт', Icon: LuType, show: true },
     { id: 'kopiya', label: 'Резервная копия', Icon: LuDatabaseBackup, show: can('settings.backup') },
+    // История активности (1.8.26): кто что делал и удаление ошибочных записей
+    { id: 'istoriya', label: 'История активности', Icon: LuHistory, show: can('activity.view') },
   ].filter((r) => r.show)
   const location = useLocation()
   const [razdel, setRazdel] = useState(() => {
@@ -278,6 +281,7 @@ export default function Settings() {
 
         <div ref={bodyRef} className="set-body">
           {active === 'shrift' && <ShriftPanel />}
+          {active === 'istoriya' && can('activity.view') && <ActivityPanel />}
           {active === 'profil' && (
             <>
               {/* Версия, отправка на сервер и кассы в сети (программа для Windows). Раньше —

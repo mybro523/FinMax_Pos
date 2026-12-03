@@ -241,6 +241,9 @@ export class ArrivalsService {
           debt: sup.debt,
           payMethod: ['cash', 'own', 'card', 'debt'].includes(dto.payMethod || '') ? dto.payMethod! : '',
           place: toSklad ? 'sklad' : 'shop',
+          // Валюта накладной (1.8.26) — пометка: суммы уже в сомони. Курс без доллара не храним
+          currency: dto.currency === 'usd' ? 'usd' : '',
+          rate: dto.currency === 'usd' && Number(dto.rate) > 0 ? dto.rate! : null,
           userId: userId ?? null,
           total,
           items: { create: arrivalItems },

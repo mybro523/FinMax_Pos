@@ -494,6 +494,30 @@ export const PHARMACY_SCHEMA = [
   CREATE INDEX recipe_product ON recipe(productId);
   DELETE FROM meta WHERE key IN ('cursor', 'wcursor');
   `,
+  // ── История активности (версия 1.8.26) ──
+  // Журнал всего, что делали на этой кассе: и документы (продажа, приход, расход, деньги в
+  // кассе), и правки справочников (цена товара, сотрудник, категория). Пишется из одной
+  // точки — очереди операций (docs.mjs, enqueue), поэтому попадает сюда ВСЁ, что касса
+  // вообще делает. Нужен владельцу, чтобы найти ошибочную запись и убрать её.
+  //
+  // Удалили документ — его строки отсюда снимаются (docId), чтобы следов не осталось:
+  // в журнале только то, что есть на самом деле. У правок справочников документа нет.
+  `
+  CREATE TABLE activity (
+    id TEXT PRIMARY KEY,
+    at TEXT NOT NULL,
+    userId TEXT,
+    userName TEXT NOT NULL DEFAULT '',
+    kind TEXT NOT NULL,
+    section TEXT NOT NULL DEFAULT '',
+    docId TEXT,
+    title TEXT NOT NULL DEFAULT '',
+    amount TEXT
+  );
+  CREATE INDEX activity_at ON activity(at);
+  CREATE INDEX activity_doc ON activity(docId);
+  CREATE INDEX activity_section ON activity(section, at);
+  `,
 ]
 
 // ── Общая база программы ──

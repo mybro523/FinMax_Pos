@@ -233,7 +233,7 @@ export function checkout({ items, payment, payVia, customer }) {
 // supplierId и debt — поставщик из справочника и неоплаченная часть (долг перед ним).
 // place (1.8.0): 'sklad' — приход на склад: товар ложится на склад, а не в магазин,
 // средняя закупочная товара не меняется (сервер заводит партии склада)
-export function receiveArrival({ supplier, supplierId, debt, payMethod, paidCash, shiftId, items, place }) {
+export function receiveArrival({ supplier, supplierId, debt, payMethod, paidCash, shiftId, items, place, currency, rate }) {
   const naSklad = place === 'sklad'
   // Товар мог быть заведён только что и ещё не получить настоящий номер — см. realId
   items = items.map((i) => (i.productId ? { ...i, productId: realId(i.productId) } : i))
@@ -274,6 +274,8 @@ export function receiveArrival({ supplier, supplierId, debt, payMethod, paidCash
     total,
     items: arrItems,
     ...(naSklad ? { place: 'sklad' } : {}),
+    // Валюта накладной — чтобы пометка была видна сразу, не дожидаясь ответа сервера
+    ...(currency === 'usd' && Number(rate) > 0 ? { currency: 'usd', rate: Number(rate) } : {}),
   }
 
   // На склад — остаток магазина не меняется: партии склада придут с сервера следом
@@ -303,6 +305,8 @@ export function receiveArrival({ supplier, supplierId, debt, payMethod, paidCash
       ...(naSklad ? { place: 'sklad' } : {}),
       ...(supplierId ? { supplierId, debt: Math.max(0, Number(debt) || 0) } : {}),
       ...(payMethod ? { payMethod } : {}),
+      // Валюта накладной (1.8.26) — пометкой: суммы в items уже пересчитаны в сомони
+      ...(currency === 'usd' && Number(rate) > 0 ? { currency: 'usd', rate: Number(rate) } : {}),
       // Оплаченная из ящика часть: сервер запишет оплату поставщику из этой смены
       ...(Number(paidCash) > 0 ? { paidCash: Number(paidCash), ...(shiftId ? { shiftId } : {}) } : {}),
       items: arrItems.map((i) => ({

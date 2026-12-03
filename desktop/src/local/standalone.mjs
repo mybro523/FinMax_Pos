@@ -36,7 +36,8 @@ export const ALL_PERMISSIONS = [
   'suppliers.view', 'suppliers.edit', 'suppliers.pay', 'suppliers.delete', 'expenses.view', 'expenses.create', 'expenses.edit',
   'incomes.view', 'incomes.create', 'incomes.edit', 'reports.view', 'reports.export', 'settings.categories',
   'settings.expenseCategories', 'settings.incomeCategories', 'settings.payServices', 'settings.print', 'settings.devices',
-  'settings.backup', 'profile.password',
+  // История активности (1.8.26) — порядок тот же, что на сервере (сверяет проверка)
+  'settings.backup', 'activity.view', 'profile.password',
 ]
 export const SYSTEM_CASHIER = { name: 'Кассир', description: 'Приём оплаты и кассовые операции' }
 export const OWNER_ROLE = { name: 'Владелец', description: 'Все права. Роль нельзя изменить или удалить' }
@@ -44,12 +45,14 @@ export const ROLE_PRESETS = [
   {
     name: 'Заведующий',
     description: 'Склад, финансы и настройки магазина, кроме резервной копии и устройств',
-    permissions: ALL_PERMISSIONS.filter((k) => k !== 'settings.backup' && k !== 'settings.devices'),
+    // История активности даёт удалять чеки и документы — это только для владельца
+    permissions: ALL_PERMISSIONS.filter((k) => k !== 'settings.backup' && k !== 'settings.devices' && k !== 'activity.view'),
   },
   {
     name: 'Наблюдатель',
     description: 'Только просмотр: панель, журналы и отчёты без права что-либо менять',
-    permissions: ALL_PERMISSIONS.filter((k) => k.endsWith('.view') || k === 'shift.others' || k === 'profile.password'),
+    // activity.view хоть и оканчивается на «.view», но через неё удаляют документы — наблюдателю нельзя
+    permissions: ALL_PERMISSIONS.filter((k) => (k.endsWith('.view') && k !== 'activity.view') || k === 'shift.others' || k === 'profile.password'),
   },
 ]
 

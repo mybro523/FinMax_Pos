@@ -53,7 +53,9 @@ export const EDIT_TABLES = Object.keys(COLS)
 // Столбцы строк справочников — основа главного компьютера кассам (local/solonet.mjs, 1.7.0)
 export const EDIT_COLS = COLS
 // Виды документов, которые можно править и удалять поправкой
-const DOC_KINDS = new Set(['expense', 'income', 'cashmove', 'supplierreturn', 'supplierpayment', 'arrival', 'inventory'])
+// Документы, которые можно поправить или удалить здесь, не дожидаясь сервера.
+// Чек и возврат покупателю (1.8.26) — удалением из истории активности: правок у них нет
+const DOC_KINDS = new Set(['expense', 'income', 'cashmove', 'supplierreturn', 'supplierpayment', 'arrival', 'inventory', 'sale', 'return'])
 
 // Суммы, которые ведёт сервер, и куда переходит поправка, когда он её принял
 export const ADJ = { supplierDebt: 'supplierDebt', expenseCash: 'expenseCash', supplierCash: 'supplierCash' }

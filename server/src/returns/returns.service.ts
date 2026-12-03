@@ -1,8 +1,8 @@
-import { BadRequestException, Injectable } from '@nestjs/common'
+import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common'
 import { PrismaService } from '../prisma/prisma.service'
 import { grossOf, isDrob, KG, refundOf } from '../common/piece'
 import { D } from '../common/money'
-import { addUnits, enteredExpiry, lockProducts, returnExpiry, uppOf } from '../common/stock'
+import { addUnits, consumeUnitsTolerant, enteredExpiry, lockProducts, returnExpiry, uppOf } from '../common/stock'
 import { TX } from '../common/tx'
 import { periodFilter, PeriodQuery, MAX_ROWS } from '../common/period'
 import { CreateReturnDto } from './dto'
@@ -228,5 +228,41 @@ export class ReturnsService {
         }
         throw e
       })
+  }
+
+  // ── Удаление возврата (1.8.26) ──
+  //
+  // Ошибочный возврат владелец убирает из истории активности. Откатывается ровно то, что
+  // возврат сделал:
+  //   • товар, вернувшийся в продажу, снимается со склада обратно;
+  //   • возврат «в долг» уменьшал долг покупателя — возвращаем долг на место;
+  //   • наличные и карта складываются в смене из самих возвратов, поэтому Z-отчёт
+  //     сходится сам, как только возврат исчез.
+  //
+  // Позиции, которые при возврате не вернули в продажу, ушли отдельным списанием. Связи
+  // «списание ← возврат» в базе нет, и угадывать её нельзя: удалив возврат, мы оставили бы
+  // списание висеть и убыток остался бы в отчётах. Такой возврат не удаляем и говорим прямо.
+  async remove(id: string) {
+    return this.prisma.$transaction(async (tx) => {
+      const ret = await tx.saleReturn.findUnique({ where: { id }, include: { items: true, sale: { select: { customerId: true } } } })
+      if (!ret) throw new NotFoundException('Возврат не найден')
+      if (ret.items.some((i) => !i.restock)) {
+        throw new BadRequestException('В этом возврате есть позиции, списанные без возврата в продажу: удалить его нельзя — списание осталось бы в учёте')
+      }
+
+      // Снимаем обратно то, что возврат положил на полку. Терпимо: товар могли уже продать
+      for (const it of ret.items) {
+        if (!it.productId || it.units <= 0) continue
+        await consumeUnitsTolerant(tx, it.productId, it.units)
+      }
+
+      // Возврат «в долг» списывал долг покупателя — возвращаем его обратно
+      if (ret.refund === 'debt' && ret.sale?.customerId) {
+        await tx.customer.update({ where: { id: ret.sale.customerId }, data: { debt: { increment: ret.total } } })
+      }
+
+      await tx.saleReturn.delete({ where: { id } })
+      return { ok: true, id }
+    }, TX)
   }
 }

@@ -2,6 +2,8 @@ import { CallHandler, ExecutionContext, Injectable, NestInterceptor } from '@nes
 import { Observable } from 'rxjs'
 import { tap } from 'rxjs/operators'
 import { EventsGateway } from './events.gateway'
+import { ActivityService } from '../activity/activity.service'
+import { describe } from '../activity/describe'
 
 // ── Кто кого задевает ──
 // Одна операция меняет сразу несколько разделов: продажа — это и чек, и остаток
@@ -67,21 +69,35 @@ export function collectionsFor(method: string, url: string): string[] {
 
 @Injectable()
 export class ChangeEventsInterceptor implements NestInterceptor {
-  constructor(private events: EventsGateway) {}
+  constructor(private events: EventsGateway, private activity: ActivityService) {}
 
   intercept(ctx: ExecutionContext, next: CallHandler): Observable<any> {
     const req = ctx.switchToHttp().getRequest()
-    const keys = collectionsFor(req?.method, req?.originalUrl || req?.url)
-    if (!keys.length) return next.handle()
-    // Оповещаем только после успешной записи: если операция упала,
-    // на других устройствах ничего не изменилось
+    const url = req?.originalUrl || req?.url
+    const method = String(req?.method || '').toUpperCase()
+    const keys = collectionsFor(method, url)
+    // Записывает ли запрос хоть что-то: чтение ни разделы не устаревает, ни в журнал не идёт
+    const pishet = method !== 'GET'
+    if (!keys.length && !pishet) return next.handle()
+    // Оповещаем и записываем только после успешной записи: если операция упала,
+    // на других устройствах ничего не изменилось и в журнале ей не место
     return next.handle().pipe(
-      tap(() => {
-        this.events.changed(...keys)
-        // Владельцу сервиса — что в этом магазине шла работа. Если у него открыта
-        // её карточка, счётчики обновятся сами; в списке видно, что клиент живой.
-        const code = req?.user?.code
-        if (code) this.events.toService('activity', { code })
+      tap((result) => {
+        if (keys.length) {
+          this.events.changed(...keys)
+          // Владельцу сервиса — что в этом магазине шла работа. Если у него открыта
+          // её карточка, счётчики обновятся сами; в списке видно, что клиент живой.
+          const code = req?.user?.code
+          if (code) this.events.toService('activity', { code })
+        }
+        if (!pishet) return
+        // ── История активности (1.8.26) ──
+        // Документ удалили — не пишем «удалено», а СНИМАЕМ все строки про него: владелец
+        // просил, чтобы после удаления следов не осталось нигде. Всё остальное — строкой
+        const z = describe(method, url, req?.body, result)
+        if (!z) return
+        if (method === 'DELETE' && z.doc && z.docId) void this.activity.dropDoc(z.docId)
+        else void this.activity.log(z, { id: req?.user?.tenantUserId || null, name: req?.user?.name || '' })
       }),
     )
   }

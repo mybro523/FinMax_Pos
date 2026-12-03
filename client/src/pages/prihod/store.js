@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from 'react'
 import { getUser } from '../../db/auth'
+import { rateNum, tjsToUsd, usdToTjs } from '../../lib/prihod'
 
 // ── Приход, начатый, но ещё не оформленный ──
 // Новый приход — вкладка экрана, а не всплывающее окно. Раньше окно закрывалось от
@@ -20,7 +21,10 @@ export const blankForm = () => ({
   q: '', // поле «Наименование»: название выбранного товара или то, что набрали для поиска
   qty: '1',
   pieces: '',
-  base: '', // цена поставщика за упаковку (до скидки)
+  base: '', // цена поставщика за упаковку (до скидки), ВСЕГДА в сомони
+  // Накладная в долларах (1.8.26): что вписали в валюте. base при этом — пересчёт по курсу.
+  // Пусто — цену вводили прямо в сомони
+  usd: '',
   disc: '', // скидка поставщика, %
   price: '', // цена продажи
   price0: 0, // цена продажи до прихода
@@ -83,6 +87,11 @@ const blank = (owner = '') => ({
   // Склад (1.8.0): куда кладётся новый приход — 'shop' (магазин) или 'sklad' (склад).
   // Не запоминается: после проведения снова «Магазин»
   kuda: 'shop',
+  // ── Валюта накладной (1.8.26) ──
+  // 'tjs' — цены поставщика вводят в сомони (как было), 'usd' — в долларах по курсу.
+  // В базе и во всех расчётах всегда сомони: курс только пересчитывает ввод.
+  cur: 'tjs',
+  rate: '', // курс доллара к сомони, например 9.20
   // Слева выбран «Свой склад»: экран прихода — перенос со склада в магазин
   svoySklad: false,
 })
@@ -123,6 +132,33 @@ export const setPay = (patch) => setPrihod((s) => ({ pay: { ...s.pay, ...patch }
 // следующую накладную того же поставщика часто принимают сразу
 export function resetDraft() {
   setPrihod((s) => ({ lines: [], checked: [], discAll: false, form: blankForm(), pay: blankPay(s.pay.sourceId), sub: 'add', flash: '', kuda: 'shop' }))
+}
+
+// ── Валюта накладной (1.8.26) ──
+// Цену поставщика можно вводить в долларах. В базе и во всех расчётах всегда сомони:
+// курс только пересчитывает ввод. Рядом с ценой в сомони (base) у строки лежит и то, что
+// вписали в валюте (usd), — поэтому, поправив курс, пересчитываем ВСЕ строки, а не только
+// новые: иначе накладная осталась бы наполовину по старому курсу
+const reUsd = (o, rate) => (String(o.usd ?? '').trim() === '' ? o : { ...o, base: String(usdToTjs(o.usd, rate)) })
+
+export function setRate(rate) {
+  setPrihod((s) => ({ rate, lines: s.lines.map((l) => reUsd(l, rate)), form: reUsd(s.form, rate) }))
+}
+
+// Переключили валюту — числа не прыгают: та же цена, показанная в другой валюте
+export function setCur(cur) {
+  setPrihod((s) => {
+    if (cur === s.cur) return {}
+    const conv = cur === 'usd'
+      ? (o) => ({ ...o, usd: rateNum(s.rate) > 0 ? String(tjsToUsd(o.base, s.rate)) : '' })
+      : (o) => ({ ...o, usd: '' })
+    return { cur, lines: s.lines.map(conv), form: conv(s.form) }
+  })
+}
+
+// Вписали цену в долларах — рядом сразу кладём пересчёт в сомони (считается по нему)
+export function setUsdPrice(usd) {
+  setPrihod((s) => ({ form: { ...s.form, usd, base: rateNum(s.rate) > 0 ? String(usdToTjs(usd, s.rate)) : '' } }))
 }
 
 export const setRet = (patch) => setPrihod((s) => ({ ret: { ...s.ret, ...(typeof patch === 'function' ? patch(s.ret) : patch) } }))

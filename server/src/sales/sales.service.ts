@@ -3,7 +3,7 @@ import { Prisma } from '@prisma/client'
 import { PrismaService } from '../prisma/prisma.service'
 import { grossOf, ownPiece } from '../common/piece'
 import { D } from '../common/money'
-import { consumeUnits, lockProducts } from '../common/stock'
+import { addUnits, consumeUnits, lockProducts } from '../common/stock'
 import { loadRecipes } from '../common/recipe'
 import { TX } from '../common/tx'
 import { periodFilter, PeriodQuery, MAX_ROWS } from '../common/period'
@@ -194,5 +194,76 @@ export class SalesService {
       }
       throw e
     })
+  }
+
+  // ── Удаление чека (1.8.26) ──
+  //
+  // Ошибочный чек владелец убирает из истории активности. Это НЕ возврат: следов не
+  // остаётся вовсе, поэтому откатывается всё, что продажа сделала:
+  //   • товар возвращается на склад. Какую именно партию продали, в чеке не записано —
+  //     поэтому он кладётся новой партией по себестоимости из чека, ровно так же, как это
+  //     делает возврат покупателя (другого способа нет, и он давно проверен);
+  //   • у составного товара своего остатка нет: продажа списала ингредиенты — их и возвращаем;
+  //   • продажа в долг подняла долг покупателя — снимаем обратно;
+  //   • суммы смены складываются из чеков на лету, поэтому Z-отчёт сходится сам, как
+  //     только чек исчез.
+  //
+  // Чек, по которому уже оформляли возврат, не удаляем: возврат остался бы висеть сам по
+  // себе и деньги разошлись бы. Сначала удаляют возврат.
+  //
+  // Фискальный чек, уже ушедший в налоговую, здесь не отменяется — программа в ОФД ничего
+  // не шлёт. Это решение владельца сервиса, принятое осознанно.
+  async remove(id: string) {
+    return this.prisma.$transaction(async (tx) => {
+      const sale = await tx.sale.findUnique({ where: { id }, include: { items: true } })
+      if (!sale) throw new NotFoundException('Чек не найден')
+      const vozvrat = await tx.saleReturn.findFirst({ where: { saleId: id }, select: { id: true } })
+      if (vozvrat) {
+        throw new BadRequestException('По этому чеку оформлен возврат — сначала удалите возврат, иначе он останется сам по себе')
+      }
+
+      // Сколько штук какого товара ушло по чеку и по какой себестоимости
+      const unitsById = new Map<string, number>()
+      const costById = new Map<string, Prisma.Decimal>()
+      for (const it of sale.items) {
+        if (!it.productId) continue
+        const upp = Math.max(1, it.unitsPerPack || 1)
+        unitsById.set(it.productId, (unitsById.get(it.productId) || 0) + it.qty * upp + it.pieces)
+        if (!costById.has(it.productId)) costById.set(it.productId, D(it.cost))
+      }
+
+      const recipes = await loadRecipes(tx, [...unitsById.keys()])
+      const vernut = new Map<string, number>()
+      for (const [pid, units] of unitsById) {
+        const recipe = recipes.get(pid)
+        if (recipe) {
+          for (const r of recipe) vernut.set(r.ingredientId, (vernut.get(r.ingredientId) || 0) + r.units * units)
+          continue
+        }
+        vernut.set(pid, (vernut.get(pid) || 0) + units)
+      }
+
+      for (const [pid, units] of vernut) {
+        if (units <= 0) continue
+        let cost = costById.get(pid)
+        if (!cost) {
+          // Ингредиент составного: его себестоимости в чеке нет — берём нынешнюю из карточки
+          const p = await tx.product.findUnique({ where: { id: pid }, select: { cost: true } })
+          cost = D(p?.cost ?? 0)
+        }
+        await addUnits(tx, pid, units, cost, null, null, 'Удаление чека')
+      }
+
+      if (sale.payment === 'debt' && sale.customerId) {
+        await tx.customer.update({ where: { id: sale.customerId }, data: { debt: { decrement: sale.total } } })
+        // Долг уже успели погасить — в минус покупателя не уводим
+        await tx.customer.updateMany({ where: { id: sale.customerId, debt: { lt: 0 } }, data: { debt: 0 } })
+      }
+
+      // Расхождения по этому чеку — тоже след: убираем вместе с ним
+      await tx.discrepancy.deleteMany({ where: { docId: id } })
+      await tx.sale.delete({ where: { id } })
+      return { ok: true, id }
+    }, TX)
   }
 }
