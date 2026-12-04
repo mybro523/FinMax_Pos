@@ -218,3 +218,68 @@ export function removeSupplierPayment(ctx, id) {
     return { ok: true }
   })
 }
+
+// ── Поставщики с долгами из Excel (04.12.2026) ──
+//
+// Магазин переходит на FinMax со своей прежней программы. Файл разбирает окно
+// (client/src/lib/importPostavshikov.js), сюда приходит готовый список — и проверяется
+// заново, как на сервере (server/src/admin/import-suppliers.ts): те же пределы, тот же
+// ответ { created, existed, dropped }, тот же уговор «поставщика с таким названием не
+// трогаем». Делается это и в кассе, и когда она подключена к серверу: заведение
+// поставщика всегда идёт через кассу, а на сервер уходит очередью (enqueue), поставщик
+// за поставщиком — сервер склеит их по названию с теми, что заведены на сайте.
+export const MAX_IMPORT_SUPPLIERS = 5000
+
+export function importSuppliers(ctx, raw) {
+  const { db, now } = ctx
+  const dto = bodyOf(raw)
+  const list = Array.isArray(dto.suppliers) ? dto.suppliers : []
+  if (list.length > MAX_IMPORT_SUPPLIERS) throw bad(`Поставщиков за раз: не больше ${MAX_IMPORT_SUPPLIERS}`)
+  // Долг поставщика видит только тот, кому видны долги — иначе импорт потерял бы суммы молча
+  if (!hasPerm(ctx.user, 'suppliers.view')) throw bad('Долги поставщиков вам не видны — загрузку делает владелец')
+
+  const rows = []
+  const seen = new Set()
+  let dropped = 0
+  for (const item of list) {
+    const name = String(item?.name ?? '').replace(/\s+/g, ' ').trim().slice(0, 120)
+    const key = name.toLowerCase()
+    if (!name || seen.has(key)) {
+      dropped++
+      continue
+    }
+    seen.add(key)
+    const debt = Number(item?.openingDebt)
+    rows.push({
+      name,
+      phone: String(item?.phone ?? '').replace(/\s+/g, ' ').trim().slice(0, 60),
+      openingC: Number.isFinite(debt) && debt > 0 ? Math.min(toCents(fixed2(debt)), toCents(MAX_MONEY)) : 0,
+    })
+  }
+  if (!rows.length) return { created: 0, existed: 0, dropped }
+
+  return inTx(db, () => {
+    let created = 0
+    let existed = 0
+    for (const r of rows) {
+      if (q(db, 'SELECT 1 FROM suppliers WHERE name = ?').get(r.name)) {
+        existed++
+        continue
+      }
+      const id = newId()
+      const opId = newId()
+      const createdAt = at(now)
+      const row = { name: r.name, phone: r.phone, note: '', openingDebtC: r.openingC, sDebtC: r.openingC, debtArrivals: 0, createdAt }
+      recordEdit(db, { opId, tbl: 'suppliers', rowId: id, action: 'put', data: { row }, now })
+      enqueue(db, {
+        id: opId,
+        type: 'supplier.create',
+        accountId: ctx.user.accountId,
+        payload: { supplier: { id, name: row.name, phone: row.phone, note: '', openingDebt: fromCents(r.openingC), createdAt } },
+        now,
+      })
+      created++
+    }
+    return { created, existed, dropped }
+  })
+}

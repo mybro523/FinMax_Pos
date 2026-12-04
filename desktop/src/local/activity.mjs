@@ -36,6 +36,7 @@ const RAZDELY = [
   [/^\/shifts/, 'shift', 'Смена кассы', true],
   [/^\/sklad/, 'sklad', 'Склад', true],
   [/^\/products/, 'product', 'Товар', false],
+  [/^\/suppliers\/import$/, 'supplier', 'Поставщики из Excel', false],
   [/^\/suppliers/, 'supplier', 'Поставщик', false],
   [/^\/customers/, 'customer', 'Покупатель', false],
   [/^\/categories/, 'category', 'Категория', false],
@@ -120,10 +121,14 @@ export function opisat(method, route, body, data) {
   if (!hit) return null
   const [, section, label, doc] = hit
   const imya = imyaOf(body, data)
+  // Загрузка списком (поставщики из Excel) отвечает «сколько заведено, сколько уже было».
+  // В журнале важно само число: «заведено» в единственном числе о 135 поставщиках
+  // ничего не говорит. Как на сервере — server/src/activity/describe.ts
+  const skolko = Number.isFinite(Number(data?.created)) && Number.isFinite(Number(data?.existed)) ? Number(data.created) : null
   return {
     section,
     kind: `${section}.${glagol}`,
-    title: `${imya ? `${label} «${imya}»` : label} — ${SLOVO[glagol]}`,
+    title: skolko === null ? `${imya ? `${label} «${imya}»` : label} — ${SLOVO[glagol]}` : `${label} — заведено ${skolko}`,
     amount: summaOf(body, data),
     docId: doc ? docIdOf(route, data) : null,
     doc,

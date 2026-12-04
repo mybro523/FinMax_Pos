@@ -5,6 +5,7 @@ import {
   LuPhone, LuSettings, LuSun, LuMoon, LuFileSpreadsheet, LuCopy,
 } from 'react-icons/lu'
 import { Modal, useToast, useDialog } from '../components/ui'
+import PostavshikiIzExcel from '../components/PostavshikiIzExcel'
 import NumberInput from '../components/NumberInput'
 import KodyAktivacii from '../components/KodyAktivacii'
 import ModuliVybor, { moduliText } from '../components/ModuliVybor'
@@ -824,6 +825,8 @@ function PharmacyCard({ id, row, beat, live, onClose, onChanged, toast, dialog, 
   const [edit, setEdit] = useState(null)
   // Дозагрузка товаров из Excel: { tovary: разобранный файл, busy }
   const [zagruzka, setZagruzka] = useState(null)
+  // Поставщики с долгами из Excel (1.8.29): окно само читает файл и показывает итог до записи
+  const [postavshiki, setPostavshiki] = useState(false)
   // Картинка логотипа в «Изменить магазин» ещё готовится
   const [logoBusy, setLogoBusy] = useState(false)
   // Логотип магазина: undefined — ещё грузится, '' — логотипа нет. Картинка лежит отдельно
@@ -1090,6 +1093,10 @@ function PharmacyCard({ id, row, beat, live, onClose, onChanged, toast, dialog, 
         <button className="btn ghost" onClick={() => setZagruzka({ tovary: null, busy: false })} disabled={busy} data-testid="card-excel">
           <span className="ic"><LuFileSpreadsheet size={16} /></span> {t('Товары из Excel')}
         </button>
+        {/* Поставщики с долгами из Excel (1.8.29): магазин переходит со своей прежней программы */}
+        <button className="btn ghost" onClick={() => setPostavshiki(true)} disabled={busy} data-testid="card-excel-postavshiki">
+          <span className="ic"><LuFileSpreadsheet size={16} /></span> {t('Поставщики из Excel')}
+        </button>
         <button className="btn ghost" onClick={removeIt} disabled={busy} style={{ marginLeft: 'auto', color: 'var(--danger)' }}>
           <span className="ic"><LuTrash2 size={16} /></span> {t('Удалить')}
         </button>
@@ -1225,6 +1232,23 @@ function PharmacyCard({ id, row, beat, live, onClose, onChanged, toast, dialog, 
             </button>
           </div>
         </Modal>
+      )}
+
+      {postavshiki && (
+        <PostavshikiIzExcel
+          t={t}
+          className="admin-modal"
+          onClose={() => setPostavshiki(false)}
+          onUpload={async (items) => {
+            const r = await api.post(`/admin/pharmacies/${id}/suppliers`, { suppliers: items }, { timeout: LONG_TIMEOUT_MS })
+            // Вслух говорим все три числа: иначе непонятно, почему поставщиков меньше, чем строк в файле
+            const chasti = [`${t('заведено')}: ${r?.created || 0}`]
+            if (r?.existed) chasti.push(`${t('уже были')}: ${r.existed}`)
+            if (r?.dropped) chasti.push(`${t('отброшено')}: ${r.dropped}`)
+            toast(`${t('Поставщики загружены')} — ${chasti.join(', ')}`)
+            onChanged?.()
+          }}
+        />
       )}
 
       {zagruzka && (

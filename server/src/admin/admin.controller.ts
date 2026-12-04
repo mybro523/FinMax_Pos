@@ -2,7 +2,7 @@ import { Body, Controller, Delete, Get, Param, Patch, Post, Query } from '@nestj
 import { PharmaciesService } from './pharmacies.service'
 import { SummaryService } from './summary.service'
 import { CurrentUser, Roles, ServiceWide } from '../auth/decorators'
-import { CreatePharmacyDto, ExtendPharmacyDto, ImportProductsDto, ResetOwnerDto, UpdatePharmacyDto } from './dto'
+import { CreatePharmacyDto, ExtendPharmacyDto, ImportProductsDto, ImportSuppliersDto, ResetOwnerDto, UpdatePharmacyDto } from './dto'
 
 // ── Панель управления ──
 // Разделы владельца сервиса: список магазинов-клиентов и заведение новых. Продление,
@@ -94,6 +94,12 @@ export class AdminController {
   @Post(':id/products')
   importProducts(@Param('id') id: string, @Body() dto: ImportProductsDto, @CurrentUser() u: any) {
     return this.pharmacies.importProducts(id, dto.products, u?.sub)
+  }
+
+  // Поставщики с долгами из Excel: поставщик с таким же названием не трогается
+  @Post(':id/suppliers')
+  importSuppliers(@Param('id') id: string, @Body() dto: ImportSuppliersDto, @CurrentUser() u: any) {
+    return this.pharmacies.importSuppliers(id, dto.suppliers, u?.sub)
   }
 
   @Post(':id/extend')

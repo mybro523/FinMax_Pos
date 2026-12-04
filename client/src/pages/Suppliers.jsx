@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Link, useLocation } from 'react-router-dom'
-import { LuTruck, LuPlus, LuPencil, LuTrash2, LuBanknote, LuHandCoins, LuPackagePlus, LuCircleDollarSign, LuReceipt, LuWallet } from 'react-icons/lu'
+import { LuTruck, LuPlus, LuPencil, LuTrash2, LuBanknote, LuHandCoins, LuPackagePlus, LuCircleDollarSign, LuReceipt, LuWallet, LuFileSpreadsheet } from 'react-icons/lu'
 import Layout from '../components/Layout'
 import StickyBar, { useTelefon } from '../components/StickyBar'
 import { Modal, useToast, useDialog } from '../components/ui'
 import { Pagination, usePagination } from '../components/Pagination'
 import NumberInput from '../components/NumberInput'
-import { useCollection, money, db, onChanged } from '../db/store'
+import { useCollection, money, db, onChanged, refresh } from '../db/store'
 import { api } from '../db/api'
 import { fmtDate, fmtDateTime } from '../lib/time'
 import { useT } from '../lib/i18n'
@@ -19,6 +19,7 @@ import { zakupkiIOplaty } from '../lib/otchety'
 import { skachatXlsx } from '../lib/excel'
 import SupplierDebtsPanel, { useDolgiPostavshikam } from './SupplierDebts'
 import { SupplierPayPanel, SupplierPaymentsTable } from '../components/SupplierMoney'
+import PostavshikiIzExcel from '../components/PostavshikiIzExcel'
 
 // ── Поставщики и долги перед ними ──
 // Магазин берёт товар у дистрибьюторов в долг. Приход записывался, а кому и сколько
@@ -42,6 +43,8 @@ export default function Suppliers() {
   const [q, setQ] = useState('')
   const [form, setForm] = useState(null) // { id?, name, phone, note, openingDebt }
   const [cardId, setCardId] = useState(null)
+  // Поставщики с долгами из Excel (1.8.29): магазин переходит со своей прежней программы
+  const [izExcel, setIzExcel] = useState(false)
   // Карточки сверху: долги, закуплено и оплачено — открывают окно с поставщиками
   const [okno, setOkno] = useState(null)
   const kartochka = (vid) => ({
@@ -165,6 +168,18 @@ export default function Suppliers() {
       : db.push('suppliers', { ...data, openingDebt: Math.max(0, Number(form.openingDebt) || 0) })
     done.then(() => toast(form.id ? t('Поставщик изменён') : t('Поставщик добавлен'))).catch((e) => toast(t(e.message), 'err'))
     setForm(null)
+  }
+
+  // Загрузка списка из Excel. Ответ сервера (и кассы без связи) — сколько заведено, сколько
+  // уже было и сколько строк отброшено: это говорится вслух, иначе непонятно, почему
+  // поставщиков стало меньше, чем строк в файле
+  async function zagruzitIzExcel(items) {
+    const r = await api.post('/suppliers/import', { suppliers: items })
+    await refresh('suppliers')
+    const chasti = [`${t('заведено')}: ${r?.created || 0}`]
+    if (r?.existed) chasti.push(`${t('уже были')}: ${r.existed}`)
+    if (r?.dropped) chasti.push(`${t('отброшено')}: ${r.dropped}`)
+    toast(`${t('Поставщики загружены')} — ${chasti.join(', ')}`)
   }
 
   async function remove(s) {
@@ -324,6 +339,11 @@ export default function Suppliers() {
         ) : (
           <>
             <ExportPechat onExcel={exportZakupki} />
+            {can('suppliers.edit') && can('suppliers.view') && (
+              <button className="btn ghost" onClick={() => setIzExcel(true)} data-testid="sup-iz-excel">
+                <span className="ic"><LuFileSpreadsheet size={16} /></span> {t('Из Excel')}
+              </button>
+            )}
             {can('suppliers.edit') && <button className="btn" data-tour="sup.add" onClick={() => setForm({ name: '', phone: '', note: '', openingDebt: '' })}>
               <span className="ic"><LuPlus size={16} /></span> {t('Добавить поставщика')}
             </button>}
@@ -470,6 +490,7 @@ export default function Suppliers() {
       )}
 
       {cardId && <SupplierCard id={cardId} supplier={suppliers.find((s) => s.id === cardId)} onClose={() => setCardId(null)} />}
+      {izExcel && <PostavshikiIzExcel onClose={() => setIzExcel(false)} onUpload={zagruzitIzExcel} t={t} />}
     </Layout>
   )
 }

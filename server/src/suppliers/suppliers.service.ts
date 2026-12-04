@@ -8,6 +8,7 @@ import { setSupplierCash } from '../shifts/totals'
 import { lockShift, openShiftFor } from '../shifts/till'
 import { changedFields, forgetStamps, stamp } from '../common/stamps'
 import { CreateSupplierDto, PaySupplierDto, UpdateSupplierDto } from './dto'
+import { importSuppliers } from '../admin/import-suppliers'
 
 // ── Поставщики и долги перед ними ──
 // Магазин берёт товар у дистрибьюторов в долг. Приход записывался, а кому и сколько
@@ -87,6 +88,15 @@ export class SuppliersService {
       if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2002') throw new BadRequestException(SUPPLIER_EXISTS)
       throw e
     }
+  }
+
+  // Поставщики с долгами из Excel: разбор строк и пропуск уже заведённых — в общем коде.
+  // Долги видны не всем (как в create выше). Но здесь долг — половина смысла загрузки, и
+  // завести 135 поставщиков с нулями молча было бы хуже отказа: пусть это делает владелец
+  importMany(items: unknown[], seesDebt: boolean) {
+    if (!Array.isArray(items) || !items.length) throw new BadRequestException('В файле нет поставщиков')
+    if (!seesDebt) throw new BadRequestException('Долги поставщиков вам не видны — загрузку делает владелец')
+    return importSuppliers(this.prisma, items)
   }
 
   async update(id: string, dto: UpdateSupplierDto) {

@@ -35,6 +35,8 @@ import {
 import {
   createSupplier,
   deleteSupplier,
+  importSuppliers,
+  MAX_IMPORT_SUPPLIERS,
   paySupplier,
   PAYMENT_SHIFT_CLOSED,
   removeSupplierPayment,
@@ -270,6 +272,56 @@ test('поставщик: завести, поправить, удалить с 
   assert.equal(lastOp(db).payload.supplier.openingDebt, 0)
   deleteSupplier(ctx(db), c.id)
   assert.equal(suppliersList(db, true).some((x) => x.id === c.id), false)
+})
+
+test('поставщики из Excel в кассе: заводятся с долгом, уже заведённые не трогаются, мусор отбрасывается', () => {
+  const db = shop()
+  const r = importSuppliers(ctx(db), {
+    suppliers: [
+      { name: '  Ширин   Савдо ', phone: '111111111', openingDebt: 12345.678 },
+      { name: 'Опт-Маркет', openingDebt: 777 }, // уже есть в магазине — не трогаем
+      { name: 'опт-маркет', openingDebt: 888 }, // он же другим регистром
+      { name: 'Ширин Савдо', openingDebt: 1 }, // повтор в самом файле
+      { name: '   ', openingDebt: 50 }, // без названия
+      { name: 'Бе Қарз', openingDebt: -5 }, // минус и мусор — поставщик без долга
+      { name: 'Мусор', openingDebt: 'итого' },
+    ],
+  })
+  // Один заведён, «Опт-Маркет» был, остальные три строки — брак файла
+  assert.deepEqual(r, { created: 3, existed: 1, dropped: 3 })
+
+  const list = suppliersList(db, true)
+  const nov = list.find((s) => s.name === 'Ширин Савдо')
+  // Пробелы сжаты, долг округлён до дирам, долг на начало = текущий долг
+  assert.deepEqual([nov.phone, nov.debt, nov.openingDebt], ['111111111', 12345.68, 12345.68])
+  assert.equal(list.find((s) => s.name === 'Бе Қарз').debt, 0)
+  assert.equal(list.find((s) => s.name === 'Мусор').debt, 0)
+  // Долг уже заведённого не изменился
+  assert.equal(debtOf(db, 'sup-1'), 500)
+
+  // На сервер уходит по операции на поставщика — сервер склеит их по названию
+  const sozdanie = ops(db).filter((o) => o.type === 'supplier.create')
+  assert.deepEqual(sozdanie.map((o) => o.payload.supplier.name), ['Ширин Савдо', 'Бе Қарз', 'Мусор'])
+  assert.equal(sozdanie[0].payload.supplier.openingDebt, 12345.68)
+
+  // Пустой список — ничего не делаем и не падаем
+  assert.deepEqual(importSuppliers(ctx(db), { suppliers: [] }), { created: 0, existed: 0, dropped: 0 })
+})
+
+test('поставщики из Excel: кассиру без доступа к долгам отказ, а не тихая загрузка нулями', () => {
+  const db = shop()
+  const cashier = { accountId: 'acc-2', id: 'user-2', name: 'kassa', role: 'cashier', permissions: ['suppliers.edit'] }
+  refused(
+    () => importSuppliers(ctx(db, { user: cashier }), { suppliers: [{ name: 'Ширин Савдо', openingDebt: 500 }] }),
+    400,
+    'Долги поставщиков вам не видны — загрузку делает владелец',
+  )
+  assert.equal(suppliersList(db, true).some((s) => s.name === 'Ширин Савдо'), false)
+  refused(
+    () => importSuppliers(ctx(db), { suppliers: new Array(MAX_IMPORT_SUPPLIERS + 1).fill({ name: 'x' }) }),
+    400,
+    `Поставщиков за раз: не больше ${MAX_IMPORT_SUPPLIERS}`,
+  )
 })
 
 test('оплата поставщику без связи: долг и наличные смены сразу; после приёма — не задваиваются; отмена', () => {

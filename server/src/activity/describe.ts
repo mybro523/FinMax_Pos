@@ -40,6 +40,7 @@ const RAZDELY: Razdel[] = [
   { test: /^\/shifts/, section: 'shift', label: 'Смена кассы', doc: true },
   { test: /^\/sklad/, section: 'sklad', label: 'Склад', doc: true },
   { test: /^\/products/, section: 'product', label: 'Товар', doc: false },
+  { test: /^\/suppliers\/import$/, section: 'supplier', label: 'Поставщики из Excel', doc: false },
   { test: /^\/suppliers/, section: 'supplier', label: 'Поставщик', doc: false },
   { test: /^\/customers/, section: 'customer', label: 'Покупатель', doc: false },
   { test: /^\/categories/, section: 'category', label: 'Категория', doc: false },
@@ -103,6 +104,15 @@ function summa(body: any, result: any): number | null {
   return null
 }
 
+// Загрузка списком (поставщики из Excel) отвечает «сколько заведено, сколько уже было».
+// В журнале важно само число: «заведено» в единственном числе о 135 поставщиках ничего
+// не говорит. null — ответ не от загрузки списком
+function skolkoZavedeno(result: any): number | null {
+  const created = Number(result?.created)
+  if (!Number.isFinite(created)) return null
+  return Number.isFinite(Number(result?.existed)) ? created : null
+}
+
 // Описание запроса для журнала. null — такое не записываем (чтение или служебный путь)
 export function describe(method: string, url: string, body: any, result: any): Zapis | null {
   const m = String(method || '').toUpperCase()
@@ -113,10 +123,11 @@ export function describe(method: string, url: string, body: any, result: any): Z
   const razdel = RAZDELY.find((r) => r.test.test(path))
   if (!razdel) return null
   const docId = stroka(result?.id) || idIzPuti(path) || null
+  const skolko = skolkoZavedeno(result)
   return {
     section: razdel.section,
     kind: `${razdel.section}.${glagol}`,
-    title: `${nazvanie(razdel.label, body, result)} — ${SLOVO[glagol]}`,
+    title: skolko === null ? `${nazvanie(razdel.label, body, result)} — ${SLOVO[glagol]}` : `${razdel.label} — заведено ${skolko}`,
     amount: summa(body, result),
     docId: razdel.doc ? docId : null,
     doc: razdel.doc,

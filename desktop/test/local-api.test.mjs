@@ -88,6 +88,8 @@ test('касса отвечает сама ровно на то, что умее
     ['PATCH', '/suppliers/abc'],
     ['DELETE', '/suppliers/abc'],
     ['POST', '/suppliers/abc/pay'],
+    // Поставщики с долгами из Excel (1.8.29): кнопка на странице «Поставщики» не пустышка
+    ['POST', '/suppliers/import'],
     ['DELETE', '/supplier-payments/abc'],
     ['DELETE', '/supplier-returns/abc'],
     ['PATCH', '/expenses/abc'],

@@ -48,6 +48,18 @@ test('правка справочника — без документа: уда�
   assert.equal(z.docId, null)
 })
 
+test('поставщики из Excel: в журнале видно число — как на сервере', () => {
+  const z = opisat('POST', '/suppliers/import', { suppliers: [{ name: 'A' }] }, { created: 135, existed: 2, dropped: 1 })
+  assert.equal(z.section, 'supplier')
+  assert.equal(z.kind, 'supplier.create')
+  assert.equal(z.title, 'Поставщики из Excel — заведено 135')
+  assert.equal(z.doc, false)
+  assert.equal(z.docId, null)
+  assert.equal(opisat('POST', '/suppliers/import', {}, { created: 0, existed: 135, dropped: 0 }).title, 'Поставщики из Excel — заведено 0')
+  // Обычное заведение поставщика этим не затронуто
+  assert.equal(opisat('POST', '/suppliers', { name: 'Опт-Маркет' }, { id: 's1', name: 'Опт-Маркет' }).title, 'Поставщик «Опт-Маркет» — заведено')
+})
+
 test('служебный хвост адреса за номер документа не принимается', () => {
   assert.equal(opisat('POST', '/inventory/inv12345/apply', {}, null).docId, 'inv12345')
   assert.equal(opisat('POST', '/shifts/close', {}, null).docId, null)

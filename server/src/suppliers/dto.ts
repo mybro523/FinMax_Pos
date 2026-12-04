@@ -1,4 +1,4 @@
-import { IsBoolean, IsNumber, IsOptional, IsString, Max, MaxLength, Min, MinLength } from 'class-validator'
+import { ArrayMaxSize, IsArray, IsBoolean, IsNumber, IsOptional, IsString, Max, MaxLength, Min, MinLength } from 'class-validator'
 
 // Деньги в базе — до 9 999 999 999,99. Больше — заведомо ошибка, а не сумма
 const MAX_MONEY = 9_999_999_999.99
@@ -26,4 +26,11 @@ export class PaySupplierDto {
   // Из какой кассы (её открытая смена). Не указана — смена сайта
   @IsOptional() @IsString() @MaxLength(64) shiftId?: string
   @IsOptional() @IsString() @MaxLength(100) clientId?: string // защита от задвоения при повторе
+}
+
+// ── Поставщики из Excel (1.8.29) ──
+// Список разбирает окно (client/src/lib/importPostavshikov.js); каждая строка проверяется
+// заново в admin/import-suppliers.ts — здесь только размер пачки
+export class ImportSuppliersDto {
+  @IsArray() @ArrayMaxSize(5000) suppliers: any[]
 }

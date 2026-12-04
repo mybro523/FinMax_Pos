@@ -45,7 +45,7 @@ import {
   updateCategory,
   updateProductType,
 } from './ops/refs.mjs'
-import { createSupplier, deleteSupplier, paySupplier, removeSupplierPayment, updateSupplier } from './ops/supplierops.mjs'
+import { createSupplier, deleteSupplier, importSuppliers, paySupplier, removeSupplierPayment, updateSupplier } from './ops/supplierops.mjs'
 import { deleteCashMove, deleteExpense, deleteIncome, deleteSupplierReturn, updateExpense, updateIncome } from './ops/docedits.mjs'
 import { arrivalView, deleteArrival, updateArrival } from './ops/arrivaledit.mjs'
 import { applyInventory, createInventory, deleteInventory, inventoriesList, inventoryOne, saveCounts } from './ops/inventory.mjs'
@@ -223,6 +223,8 @@ const ROUTES = [
   ['POST', /^\/income-categories$/, perm(['settings.incomeCategories'], (ctx) => createArticle(ctx, 'income', ctx.body))],
   ['DELETE', /^\/income-categories\/([^/]+)$/, perm(['settings.incomeCategories'], (ctx) => deleteArticle(ctx, 'income', ctx.params[0]))],
   ['POST', /^\/suppliers$/, perm(['suppliers.edit'], (ctx) => createSupplier(ctx, ctx.body))],
+  // Поставщики с долгами из Excel (1.8.29): переход магазина со своей прежней программы
+  ['POST', /^\/suppliers\/import$/, perm(['suppliers.edit'], (ctx) => importSuppliers(ctx, ctx.body))],
   ['PATCH', /^\/suppliers\/([^/]+)$/, perm(['suppliers.edit'], (ctx) => updateSupplier(ctx, ctx.params[0], ctx.body))],
   ['DELETE', /^\/suppliers\/([^/]+)$/, perm(['suppliers.delete'], (ctx) => deleteSupplier(ctx, ctx.params[0]))],
   ['POST', /^\/suppliers\/([^/]+)\/pay$/, perm(['suppliers.pay'], (ctx) => paySupplier(ctx, ctx.params[0], ctx.body))],

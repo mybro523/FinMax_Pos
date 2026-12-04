@@ -3,7 +3,7 @@ import { SuppliersService } from './suppliers.service'
 import { CurrentUser, Perm } from '../auth/decorators'
 import { hasPerm } from '../auth/permissions'
 import { PeriodQuery } from '../common/period'
-import { CreateSupplierDto, PaySupplierDto, UpdateSupplierDto } from './dto'
+import { CreateSupplierDto, ImportSuppliersDto, PaySupplierDto, UpdateSupplierDto } from './dto'
 
 // ── Кто что может с поставщиками ──
 // Список и заведение открыты всем: приход оформляет и кассир, а привезти может новый
@@ -29,6 +29,15 @@ export class SuppliersController {
   @Perm('suppliers.view')
   debts() {
     return this.suppliers.debts()
+  }
+
+  // ── Поставщики с долгами из Excel ──
+  // Магазин переходит со своей прежней программы: список с долгами уже выгружен. Поставщик с
+  // таким же названием не трогается. Стоит раньше ':id', иначе «import» приняли бы за номер
+  @Post('import')
+  @Perm('suppliers.edit')
+  import(@Body() dto: ImportSuppliersDto, @CurrentUser() u: any) {
+    return this.suppliers.importMany(dto.suppliers, hasPerm(u, 'suppliers.view'))
   }
 
   @Get(':id')

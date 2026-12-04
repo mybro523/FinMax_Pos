@@ -21,6 +21,7 @@ import { cleanModulesOff, modulesLabel } from '../common/moduli'
 import { teamMemoForget } from '../sync/team'
 import { checkLogo } from './logo'
 import { importProducts } from './import-products'
+import { importSuppliers } from './import-suppliers'
 
 export interface NewPharmacy {
   code: string
@@ -650,6 +651,19 @@ export class PharmaciesService {
     const r = await this.importIn(ph.schemaName, items)
     await this.log_(byAccountId, ph, 'products.import', `Товары из Excel: заведено ${r.created}, уже были ${r.existed}, отброшено ${r.dropped}`)
     this.log.log(`Магазин ${ph.code}: товары из Excel — заведено ${r.created}, уже были ${r.existed}`)
+    return r
+  }
+
+  // ── Поставщики с долгами из Excel в уже заведённый магазин ──
+  // Поставщик с тем же названием не трогается: его долг и история приходов важнее файла
+  async importSuppliers(id: string, items: unknown[], byAccountId?: string) {
+    const ph = await this.admin.pharmacy.findUnique({ where: { id } })
+    if (!ph) throw new NotFoundException('Магазин не найден')
+    if (!Array.isArray(items) || !items.length) throw new BadRequestException('В файле нет поставщиков')
+    const r = await runInTenant(ph.schemaName, () => importSuppliers(this.prisma, items))
+    const itog = `Поставщики из Excel: заведено ${r.created}, уже были ${r.existed}, отброшено ${r.dropped}`
+    await this.log_(byAccountId, ph, 'suppliers.import', itog)
+    this.log.log(`Магазин ${ph.code}: ${itog}`)
     return r
   }
 

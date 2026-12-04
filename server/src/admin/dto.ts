@@ -35,6 +35,12 @@ export class ImportProductsDto {
   @IsArray() @ArrayMaxSize(50000) products: any[]
 }
 
+// Поставщики с долгами из Excel в уже заведённый магазин: каждую строку проверяет заново
+// admin/import-suppliers.ts — здесь только размер пачки
+export class ImportSuppliersDto {
+  @IsArray() @ArrayMaxSize(5000) suppliers: any[]
+}
+
 // Сброс пароля владельца магазина из панели (1.8.14): владелец сервиса задаёт новый пароль
 export class ResetOwnerDto {
   @IsString() @MinLength(6) password: string

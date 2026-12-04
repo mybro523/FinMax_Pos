@@ -51,6 +51,20 @@ test('длинные пути разбираются раньше коротки
   assert.equal(opisat('POST', '/api/shifts/cash', { amount: 100 }, { id: 'cm1' }).section, 'cashmove')
 })
 
+test('поставщики из Excel: в журнале видно число, а не «заведено» в единственном числе', () => {
+  const z = opisat('POST', '/api/suppliers/import', { suppliers: [{ name: 'A' }] }, { created: 135, existed: 2, dropped: 1 })
+  assert.equal(z.section, 'supplier')
+  assert.equal(z.kind, 'supplier.create')
+  assert.equal(z.title, 'Поставщики из Excel — заведено 135')
+  // Это не документ: удалять по нему нечего, и номера в пути нет («import» — не номер)
+  assert.equal(z.doc, false)
+  assert.equal(z.docId, null)
+  // Ноль заведённых — тоже запись: попытка была
+  assert.equal(opisat('POST', '/api/suppliers/import', {}, { created: 0, existed: 135, dropped: 0 }).title, 'Поставщики из Excel — заведено 0')
+  // Обычное заведение поставщика этим не затронуто
+  assert.equal(opisat('POST', '/api/suppliers', { name: 'Опт-Маркет' }, { id: 's1', name: 'Опт-Маркет' }).title, 'Поставщик «Опт-Маркет» — заведено')
+})
+
 test('служебные хвосты пути за номер документа не принимаются', () => {
   const z = opisat('POST', '/api/inventory/inv12345/apply', {}, null)
   assert.equal(z.docId, 'inv12345')
