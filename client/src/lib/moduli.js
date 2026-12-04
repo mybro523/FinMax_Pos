@@ -51,6 +51,12 @@ export const MODULES = [
   // фискализацию и показывает её настройки (moduleOn(user,'fiskal')). Работает лишь в
   // программе на кассе (устройство — локальное, по http); на сайте настроек нет.
   { key: 'fiskal', label: 'Фискальный принтер', routes: [], perms: [] },
+  // Валюта в приходе (1.8.28): переключатель «сомони / доллар» и поле курса в «Новом
+  // поступлении» — цены поставщика вводят в валюте, в базу идут сомони по курсу. Не раздел
+  // меню: routes/perms пусты, модуль только показывает эти поля (moduleOn(user,'valyuta')).
+  // ВЫКЛЮЧЕН ПО УМОЛЧАНИЮ (решение владельца 04.12.2026: «кому надо — потом включить»):
+  // см. defaultOff ниже — у такого модуля ключ в списке читается наоборот, «включён»
+  { key: 'valyuta', label: 'Валюта в приходе', routes: [], perms: [], defaultOff: true },
 ]
 
 export const MODULE_KEYS = MODULES.map((m) => m.key)
@@ -64,7 +70,31 @@ export function cleanModulesOff(list) {
   return MODULE_KEYS.filter((k) => set.has(k))
 }
 
-const offOf = (userOrList) => cleanModulesOff(Array.isArray(userOrList) ? userOrList : userOrList?.modulesOff)
+// ── Модули, выключенные по умолчанию (1.8.28) ──
+// Обычный модуль включён, пока его не выключили: хранится список ВЫКЛЮЧЕННЫХ, и новый модуль
+// сам оказывается у всех. Модулю, который нужен единицам, это не подходит. Поэтому у него
+// ключ в том же списке читается НАОБОРОТ: ключ есть — модуль включён. Так он не достаётся сам
+// собой ни старым магазинам (у них список пуст), ни новым, ни старым кодам активации (бит не
+// стоит), а место модуля в списке — тот же бит — остаётся прежним.
+const DEFAULT_OFF = new Set(MODULES.filter((m) => m.defaultOff).map((m) => m.key))
+
+// Какие модули выключены на самом деле — с учётом «выключенных по умолчанию»
+export function effectiveOff(list) {
+  const set = new Set(cleanModulesOff(list))
+  return MODULE_KEYS.filter((k) => (DEFAULT_OFF.has(k) ? !set.has(k) : set.has(k)))
+}
+
+// Для окна выбора модулей у владельца сервиса: стоит ли галочка и как её переключить.
+// Через них галочка показывает «модуль есть», как и для обычных модулей
+export const moduleOnIn = (list, key) => !effectiveOff(list).includes(key)
+export function setModuleIn(list, key, on) {
+  const set = new Set(cleanModulesOff(list))
+  if (on === DEFAULT_OFF.has(key)) set.add(key)
+  else set.delete(key)
+  return cleanModulesOff([...set])
+}
+
+const offOf = (userOrList) => effectiveOff(Array.isArray(userOrList) ? userOrList : userOrList?.modulesOff)
 
 // Права, которых нет из-за выключенных модулей: право пропадает, только когда выключены
 // все модули, где оно названо

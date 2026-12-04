@@ -43,6 +43,25 @@ import { shrift } from './shrift.js'
 export const LINE = 1.15 // высота строки надписи — как line-height в index.css
 export const FILL = 0.6 // надпись обычной плитки — не выше этой доли её высоты
 export const FILL_GOLD = 0.75 // «КАССА» — одна строка, ей можно выше
+
+// ── «Размер надписей меню» выше 100 % (04.12.2026, владелец: «поставил 160 %, а не
+// чувствуется») ──
+// Раньше процент был только множителем к доле самого крупного размера, а сам «самый крупный»
+// упирался в FILL — 60 % высоты плитки. Потолок не двигался, поэтому прибавка быстро
+// заканчивалась: выше ~154 % размер не менялся совсем. Теперь вместе с процентом растёт и сам
+// потолок: чем крупнее просят надписи, тем большую долю плитки им разрешено занять. До 100 % —
+// как было, чтобы у тех, кто настройку не трогал, ничего не изменилось.
+export const FILL_MAX = 0.85 // доля высоты плитки под надпись при 160 %
+export const FILL_GOLD_MAX = 0.92 // то же для «КАССА»
+export const MENU_MAX = 1.6 // верх настройки (lib/shrift.js: MENU.max = 160 %)
+
+// Доля высоты плитки под надпись при этом проценте: от base при 100 % до top при MENU_MAX,
+// ровно, без ступенек — иначе соседние проценты давали бы один и тот же размер
+export function fillFor(menu, base = FILL, top = FILL_MAX) {
+  const m = Number(menu) > 0 ? Number(menu) : 1
+  if (m <= 1) return base
+  return base + (top - base) * Math.min(1, (m - 1) / (MENU_MAX - 1))
+}
 export const GOLD = 1.5 // «КАССА» крупнее остальных надписей во столько раз
 // мельче надпись не бывает даже в крошечном окне; 9 — чтобы и на планшете стоя (плитка ~100 px)
 // таджикское «Таъминкунандагон» встало целиком
@@ -160,11 +179,13 @@ export function hubSizes({ box, real = box, tiles, space, gold, menu = 1, pic = 
   const w = box.w * SAFE
   const wr = real.w * SAFE
   const longest = Math.max(1e-6, ...tiles.flatMap((t) => t.words))
+  // Потолок высоты надписи растёт вместе с «Размером надписей меню» (см. fillFor)
+  const fill = fillFor(menu)
   const fitsIn = (bw, h) => (f) => {
     const g = badgeGeom(f)
     return tiles.every((t) => {
       const flt = t.badgeEm == null ? null : { w: badgeWidth(g, t.badgeEm) + g.gap, bottom: g.mt + g.bh }
-      return lineCount(t.words, space, f, bw, flt) * f * LINE <= h * FILL
+      return lineCount(t.words, space, f, bw, flt) * f * LINE <= h * fill
     })
   }
   const fits = fitsIn(w, box.h)
@@ -187,8 +208,16 @@ export function hubSizes({ box, real = box, tiles, space, gold, menu = 1, pic = 
   // (не мельче 24 px при любой надписи) мешает прежней картинке и при мелкой надписи — из-за
   // неё надпись не уменьшается: картинка остаётся прежней, как было до 17.11
   let picPx = null
-  if (pic && real.h < box.h) {
-    const floor = Math.min(fs, hubSizes({ box: real, tiles, space, gold: null, menu }).fs)
+  // Картинку двигаем только там, где надпись может до неё дотянуться: на сайте (плитка ниже)
+  // и при надписях крупнее 100 %. В программе при 100 % — всё как было, картинка не считается
+  if (pic && (real.h < box.h || menu > 1)) {
+    // Докуда можно уменьшить надпись, чтобы дать место картинке. На сайте — не мельче того,
+    // что дал бы расчёт по одной настоящей плитке (как было). В программе картинка считается
+    // только при крупных надписях (выше 100 %) — и там нижняя граница та, что была бы при
+    // 100 %: увеличив настройку, кассир не должен получить надпись МЕЛЬЧЕ прежней
+    const floor = real.h < box.h
+      ? Math.min(fs, hubSizes({ box: real, tiles, space, gold: null, menu }).fs)
+      : Math.min(fs, menu > 1 ? hubSizes({ box, real, tiles, space, gold: null, menu: 1 }).fs : fs)
     for (;;) {
       picPx = bestPic(tiles, space, fs, wr, pic)
       if (picPx == null && picClear(tiles, space, fs, wr, pic, pic.min, false)) picPx = pic.min
@@ -201,7 +230,8 @@ export function hubSizes({ box, real = box, tiles, space, gold, menu = 1, pic = 
   let gfs = fs
   if (gold) {
     const gw = gold.w * SAFE
-    const ok = (f) => lineCount(gold.words, gold.space, f, gw, null) * f * LINE <= gold.h * FILL_GOLD
+    const fillGold = fillFor(menu, FILL_GOLD, FILL_GOLD_MAX)
+    const ok = (f) => lineCount(gold.words, gold.space, f, gw, null) * f * LINE <= gold.h * fillGold
     gfs = Math.floor((fs * GOLD) / STEP) * STEP
     while (gfs > MIN_FS && !ok(gfs)) gfs -= STEP
     gfs = Math.max(MIN_FS, gfs)
@@ -270,6 +300,10 @@ function exactClient(el) {
 // половина плитки, не больше 108 px; у кассы — 76 %, не больше 132 px, 6 % от низа
 const PIC = 0.5
 const PIC_MAX = 108
+// Надписи крупнее 100 %: картинке разрешено ужаться сильнее прежней — иначе надпись упёрлась
+// бы в неё и её пришлось бы уменьшать обратно. Меньше PIC_MIN картинка уже не читается
+const PIC_SMALL = 0.6
+const PIC_MIN = 28
 const GOLD_PIC = 0.76
 const GOLD_PIC_MAX = 132
 const GOLD_PIC_EDGE = 0.06
@@ -368,21 +402,25 @@ export function fitHub(grid) {
   }
 
   // Картинка обычной плитки: на весь экран — половина плитки, не больше 108 px (index.css)
-  const picBox = extra > 0
+  // Картинка считается там, где надпись может до неё дотянуться: на сайте (плитка ниже, чем
+  // была бы в программе) и при надписях крупнее 100 % — им отдаётся больше высоты плитки
+  const menuK = shrift().menu / 100
+  const wasPic = Math.min(PIC * ch, PIC_MAX)
+  const picBox = extra > 0 || menuK > 1
     ? {
         cw: box.cw,
         ch,
         pt: box.top,
         px: box.left,
         w: box.w,
-        max: Math.min(PIC * (ch + extra), PIC_MAX),
-        min: Math.min(PIC * ch, PIC_MAX),
+        max: Math.min(PIC * (ch + Math.max(0, extra)), PIC_MAX),
+        min: menuK > 1 ? Math.max(PIC_MIN, Math.round(wasPic * PIC_SMALL)) : wasPic,
       }
     : null
   // Телефон: две колонки, сетка листается — надписи почти самые крупные (PHONE_SCALE)
   const phone = !!window.matchMedia?.('(max-width: 600px)').matches
   const r = hubSizes({
-    box: full, real: box, tiles, space: emWidth(' ', font, ls), gold, menu: shrift().menu / 100, pic: picBox,
+    box: full, real: box, tiles, space: emWidth(' ', font, ls), gold, menu: menuK, pic: picBox,
     ...(phone ? { scale: PHONE_SCALE, cap: PHONE_CAP, readable: 12 } : {}),
   })
   setVar(grid, '--hub-pic', r.pic == null ? null : r.pic + 'px')

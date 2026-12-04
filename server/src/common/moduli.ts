@@ -15,7 +15,7 @@
 //
 // perms — права модуля. Право пропадает (у всех, включая владельца), только когда
 // выключены ВСЕ модули, где оно названо.
-export type ModuleDef = { key: string; label: string; routes: string[]; perms: string[] }
+export type ModuleDef = { key: string; label: string; routes: string[]; perms: string[]; defaultOff?: boolean }
 
 export const MODULES: ModuleDef[] = [
   { key: 'dashboard', label: 'Панель управления', routes: ['/dashboard'], perms: ['dashboard.view'] },
@@ -49,6 +49,12 @@ export const MODULES: ModuleDef[] = [
   // фискализацию и показывает её настройки на фронте (moduleOn(user,'fiskal')). Работает
   // лишь в программе на кассе (устройство — локальное, по http); на сайте настроек нет.
   { key: 'fiskal', label: 'Фискальный принтер', routes: [], perms: [] },
+  // Валюта в приходе (1.8.28): переключатель «сомони / доллар» и поле курса в «Новом
+  // поступлении» — цены поставщика вводят в валюте, в базу идут сомони по курсу. Не раздел
+  // меню: routes/perms пусты, модуль только показывает эти поля (moduleOn(user,'valyuta')).
+  // ВЫКЛЮЧЕН ПО УМОЛЧАНИЮ (решение владельца 04.12.2026: «кому надо — потом включить»):
+  // см. defaultOff ниже — у такого модуля ключ в списке читается наоборот, «включён»
+  { key: 'valyuta', label: 'Валюта в приходе', routes: [], perms: [], defaultOff: true },
 ]
 
 export const MODULE_KEYS: string[] = MODULES.map((m) => m.key)
@@ -62,9 +68,32 @@ export function cleanModulesOff(list: unknown): string[] {
   return MODULE_KEYS.filter((k) => set.has(k))
 }
 
+// ── Модули, выключенные по умолчанию (1.8.28) ──
+// Обычный модуль включён, пока его не выключили: хранится список ВЫКЛЮЧЕННЫХ, и новый модуль
+// сам оказывается у всех. Модулю, который нужен единицам, это не подходит. Поэтому у него
+// ключ в том же списке читается НАОБОРОТ: ключ есть — модуль включён. Так он не достаётся сам
+// собой ни старым магазинам (у них список пуст), ни новым, ни старым кодам активации (бит не
+// стоит), а место модуля в списке — тот же бит — остаётся прежним.
+const DEFAULT_OFF = new Set(MODULES.filter((m) => m.defaultOff).map((m) => m.key))
+
+// Какие модули выключены на самом деле — с учётом «выключенных по умолчанию»
+export function effectiveOff(list: unknown): string[] {
+  const set = new Set(cleanModulesOff(list))
+  return MODULE_KEYS.filter((k) => (DEFAULT_OFF.has(k) ? !set.has(k) : set.has(k)))
+}
+
+// Для окна выбора модулей у владельца сервиса: стоит ли галочка и как её переключить
+export const moduleOnIn = (list: unknown, key: string) => !effectiveOff(list).includes(key)
+export function setModuleIn(list: unknown, key: string, on: boolean): string[] {
+  const set = new Set(cleanModulesOff(list))
+  if (on === DEFAULT_OFF.has(key)) set.add(key)
+  else set.delete(key)
+  return cleanModulesOff([...set])
+}
+
 type HasModules = { modulesOff?: unknown } | null | undefined
 const offOf = (userOrList: unknown): string[] =>
-  cleanModulesOff(Array.isArray(userOrList) ? userOrList : (userOrList as HasModules)?.modulesOff)
+  effectiveOff(Array.isArray(userOrList) ? userOrList : (userOrList as HasModules)?.modulesOff)
 
 // Права, которых нет из-за выключенных модулей: право пропадает, только когда выключены
 // все модули, где оно названо

@@ -20,7 +20,7 @@ const { ALL_PERMISSIONS, hasPerm, permissionsOf, OP_PERMISSIONS } = require('../
 const { AuthGuard } = require('../dist/auth/auth.guard')
 const { MODULE_OFF } = require('../dist/auth/decorators')
 
-const plain = (list) => list.map((m) => ({ key: m.key, label: m.label, routes: [...m.routes], perms: [...m.perms] }))
+const plain = (list) => list.map((m) => ({ key: m.key, label: m.label, routes: [...m.routes], perms: [...m.perms], defaultOff: !!m.defaultOff }))
 
 test('три копии списка модулей совпадают: сайт, сервер, программа', async () => {
   const client = await import(pathToFileURL(join(__dirname, '..', '..', 'client', 'src', 'lib', 'moduli.js')).href)
@@ -42,7 +42,7 @@ test('порядок модулей закреплён: номер — бит в
   assert.deepEqual(M.MODULE_KEYS, [
     'dashboard', 'debts', 'discounts', 'deferred', 'salesReport', 'sklad', 'returns', 'writeoffs',
     'expiry', 'inventory', 'orders', 'supplierReport', 'incomes', 'expenses', 'opu', 'obuchenie', 'raw',
-    'otlozhTovary', 'fiskal',
+    'otlozhTovary', 'fiskal', 'valyuta',
   ])
   assert.ok(M.MODULES.length <= 24, 'в коде под маску 24 бита')
 })
@@ -206,4 +206,47 @@ test('приход на склад при выключенном «Складе�
   assert.equal(created.place, 'shop')
   await c.create({ place: 'sklad', items: [] }, { role: 'founder', permissions: ALL_PERMISSIONS, modulesOff: [] })
   assert.equal(created.place, 'sklad')
+})
+
+// ── Модуль, выключенный по умолчанию (1.8.28) ──
+// «Валюта в приходе» нужна единицам, поэтому она не должна достаться всем сама собой. У такого
+// модуля ключ в списке modulesOff читается НАОБОРОТ: есть ключ — модуль включён. Проверяем, что
+// это понимают одинаково все три копии и что обычные модули от этого не изменились.
+test('валюта выключена по умолчанию: пустой список — её нет, ключ в списке — она есть', async () => {
+  const client = await import(pathToFileURL(join(__dirname, '..', '..', 'client', 'src', 'lib', 'moduli.js')).href)
+  const desktop = await import(pathToFileURL(join(__dirname, '..', '..', 'desktop', 'src', 'local', 'moduli.mjs')).href)
+  for (const mod of [M, client, desktop]) {
+    // Магазин, заведённый раньше: список пуст — валюты нет, а всё прочее на месте
+    assert.equal(mod.moduleOn({ modulesOff: [] }, 'valyuta'), false, 'валюта не должна включаться сама')
+    assert.equal(mod.moduleOn({ modulesOff: [] }, 'sklad'), true, 'обычный модуль остался включённым')
+    // Владелец сервиса поставил галочку — ключ лёг в список и означает «включён»
+    assert.equal(mod.moduleOn({ modulesOff: ['valyuta'] }, 'valyuta'), true)
+    // И не трогает соседей
+    assert.equal(mod.moduleOn({ modulesOff: ['valyuta'] }, 'sklad'), true)
+    assert.equal(mod.moduleOn({ modulesOff: ['valyuta', 'sklad'] }, 'sklad'), false)
+  }
+})
+
+test('галочка в панели владельца показывает «модуль есть», а не наоборот', async () => {
+  const client = await import(pathToFileURL(join(__dirname, '..', '..', 'client', 'src', 'lib', 'moduli.js')).href)
+  // Выключенный по умолчанию
+  assert.equal(client.moduleOnIn([], 'valyuta'), false)
+  assert.deepEqual(client.setModuleIn([], 'valyuta', true), ['valyuta'])
+  assert.equal(client.moduleOnIn(['valyuta'], 'valyuta'), true)
+  assert.deepEqual(client.setModuleIn(['valyuta'], 'valyuta', false), [])
+  // Обычный — как прежде
+  assert.equal(client.moduleOnIn([], 'sklad'), true)
+  assert.deepEqual(client.setModuleIn([], 'sklad', false), ['sklad'])
+  assert.deepEqual(client.setModuleIn(['sklad'], 'sklad', true), [])
+})
+
+test('код активации: бит валюты означает «включена», старые коды её не включают', async () => {
+  const desktop = await import(pathToFileURL(join(__dirname, '..', '..', 'desktop', 'src', 'local', 'moduli.mjs')).href)
+  const bit = M.MODULE_KEYS.indexOf('valyuta')
+  // Старый код (бита нет) — валюты нет
+  assert.equal(desktop.moduleOn({ modulesOff: desktop.modulesFromMask(0) }, 'valyuta'), false)
+  // Код с её битом — есть
+  assert.equal(desktop.moduleOn({ modulesOff: desktop.modulesFromMask(1 << bit) }, 'valyuta'), true)
+  // Маска из списка и обратно — то же самое во всех трёх копиях
+  assert.equal(M.modulesMask(['valyuta']), 1 << bit)
 })

@@ -69,7 +69,10 @@ export default function NewArrival({ products, suppliers, onSaved }) {
   // Накладную поставщика можно вбивать в долларах: в базу всё равно уходят сомони по
   // курсу. Поэтому у строки рядом с ценой в сомони лежит и введённое в валюте — поправят
   // курс, и цены пересчитаются все разом, а не останутся по старому
-  const vUsd = st.cur === 'usd'
+  // Валюта — отдельный модуль (1.8.28), выключенный по умолчанию: включён не у всех.
+  // Выключен — приход как раньше, цены только в сомони (даже если в черновике остался доллар)
+  const valyutaOn = useModul('valyuta')
+  const vUsd = valyutaOn && st.cur === 'usd'
   const kurs = rateNum(st.rate)
 
   const scanRef = useRef(null)
@@ -1002,6 +1005,8 @@ function FinishPanel({ suppliers, sup, total, lines, dialog, toast, onSaved, edi
   const t = useT()
   const can = useCan()
   const st = usePrihod()
+  // Валюта — модуль (1.8.28): выключен — приход уходит в сомони без пометки о курсе
+  const valyutaOn = useModul('valyuta')
   const { method, paid, fromCash, sourceId } = st.pay
   const sources = useCashSources()
   const tills = useMemo(() => sources || [], [sources])
@@ -1020,7 +1025,7 @@ function FinishPanel({ suppliers, sup, total, lines, dialog, toast, onSaved, edi
       }
     }
     // Накладная в долларах без курса: цены в сомони не посчитать — приход не проводим
-    if (st.cur === 'usd' && !rateNum(st.rate)) return toast(tr('Укажите курс доллара'), 'err')
+    if (valyutaOn && st.cur === 'usd' && !rateNum(st.rate)) return toast(tr('Укажите курс доллара'), 'err')
     if (!method) return toast(tr('Выберите, чем заплатили поставщику'), 'err')
     if ((method === 'cash' || method === 'debt') && !sup) return toast(tr('Для этого способа выберите поставщика из справочника'), 'err')
     const debt = method === 'debt' ? Math.max(0, total - Math.max(0, Number(paid) || 0)) : 0
@@ -1040,7 +1045,7 @@ function FinishPanel({ suppliers, sup, total, lines, dialog, toast, onSaved, edi
         supplierId: sup?.id || '',
         debt,
         // Валюта накладной — пометкой на документе: суммы уже пересчитаны в сомони
-        ...(st.cur === 'usd' ? { currency: 'usd', rate: rateNum(st.rate) } : {}),
+        ...(valyutaOn && st.cur === 'usd' ? { currency: 'usd', rate: rateNum(st.rate) } : {}),
         items: lines.map(toItem),
       }).catch((e) => toast(e.message, 'err'))
       toast(naSklad ? tr('Приход оприходован на склад') : tr('Приход оприходован, склад пополнен'))
@@ -1084,7 +1089,7 @@ function FinishPanel({ suppliers, sup, total, lines, dialog, toast, onSaved, edi
           <span>{t('К оплате поставщику')}</span>
           <b>{money(total)}</b>
           {/* Накладная в долларах: рядом — сколько это в валюте по курсу (платим-то в ней) */}
-          {st.cur === 'usd' && rateNum(st.rate) > 0 && (
+          {valyutaOn && st.cur === 'usd' && rateNum(st.rate) > 0 && (
             <span className="prh-note" data-testid="prh-total-usd">${n2(tjsToUsd(total, st.rate))} · {t('курс')} {n2(rateNum(st.rate))}</span>
           )}
           {st.kuda === 'sklad' && can('sklad.view') && <span className="badge low" data-testid="prh-na-sklad" style={{ alignSelf: 'flex-start' }}>{t('Товар — на склад')}</span>}
@@ -1146,7 +1151,10 @@ export function KudaBlock() {
 function CurrencyBlock() {
   const t = useT()
   const st = usePrihod()
+  // Модуль «Валюта в приходе» (1.8.28) выключен — выбора валюты нет вовсе
+  const valyutaOn = useModul('valyuta')
   const usd = st.cur === 'usd'
+  if (!valyutaOn) return null
   const kurs = rateNum(st.rate)
   const KNOPKI = [['tjs', t('Сомони'), LuBanknote], ['usd', t('Доллар'), LuDollarSign]]
   return (

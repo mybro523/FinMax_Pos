@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { MODULES, cleanModulesOff } from '../lib/moduli'
+import { MODULES, cleanModulesOff, effectiveOff, setModuleIn } from '../lib/moduli'
 import './ModuliVybor.css'
 
 // ── Модули магазина (1.8.1): галочки в панели владельца сервиса ──
@@ -14,13 +14,12 @@ export const REQUIRED_SECTIONS = 'Касса, Смена кассы, Товар�
 // Там выбор свёрнут в строку «все включены · Изменить» и раскрывается по нажатию
 export default function ModuliVybor({ value, onChange, t, testid = 'moduli', compact = false }) {
   const [open, setOpen] = useState(false)
-  const off = new Set(cleanModulesOff(value))
-  const toggle = (key, on) => {
-    const next = new Set(off)
-    if (on) next.delete(key)
-    else next.add(key)
-    onChange(cleanModulesOff([...next]))
-  }
+  // Что выключено на самом деле: у модулей, выключенных по умолчанию (1.8.28), ключ в
+  // списке означает обратное — поэтому и галочка, и переключение идут через помощники
+  const off = new Set(effectiveOff(value))
+  const toggle = (key, on) => onChange(setModuleIn(value, key, on))
+  // «Включить все»: обычные модули — отсутствием в списке, выключенные по умолчанию — наличием
+  const vseOn = () => onChange(cleanModulesOff(MODULES.filter((m) => m.defaultOff).map((m) => m.key)))
   if (compact && !open) {
     return (
       <div className="field moduli-vybor" data-testid={testid}>
@@ -36,7 +35,7 @@ export default function ModuliVybor({ value, onChange, t, testid = 'moduli', com
     <div className="field moduli-vybor" data-testid={testid}>
       <label style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
         <span style={{ flex: 1 }}>{t('Модули')}</span>
-        <button type="button" className="btn ghost sm" onClick={() => onChange([])} disabled={!off.size} data-testid={testid + '-all'}>
+        <button type="button" className="btn ghost sm" onClick={vseOn} disabled={!off.size} data-testid={testid + '-all'}>
           {t('Включить все')}
         </button>
         {compact && (
@@ -62,7 +61,7 @@ export default function ModuliVybor({ value, onChange, t, testid = 'moduli', com
 
 // Коротко для карточки и списка кодов: «все» или «без: Срок годности, Склад»
 export function moduliText(list, t) {
-  const off = cleanModulesOff(list)
+  const off = effectiveOff(list)
   if (!off.length) return t('все включены')
   return `${t('выключены')}: ${off.map((k) => t(MODULES.find((m) => m.key === k).label)).join(', ')}`
 }

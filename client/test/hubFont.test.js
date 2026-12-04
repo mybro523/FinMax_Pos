@@ -241,3 +241,64 @@ test('сайт 1366×768: цифра в углу мешает и прежней 
   // строки надписи картинку не задевают
   assert.ok(picClear(RU, SPACE, r.fs, 230 * SAFE, pic, r.pic, false))
 })
+
+// ── «Размер надписей меню» выше 100 % (04.12.2026) ──
+// Владелец поставил 160 % и не увидел разницы: процент был только множителем к доле, а сам
+// потолок — 60 % высоты плитки — не двигался, и выше ~154 % размер переставал меняться вовсе.
+// Теперь потолок растёт вместе с процентом. Проверяем именно это: что крупнее — это крупнее.
+const fsAt = (menu, box = BOX) => hubSizes({ box, tiles: RU, space: SPACE, gold: null, menu }).fs
+
+test('160 % заметно крупнее 100 % — настройка чувствуется', () => {
+  const sto = fsAt(1)
+  const max = fsAt(1.6)
+  assert.ok(max > sto * 1.3, `160 % дало ${max} px против ${sto} px при 100 % — прибавка почти не видна`)
+})
+
+test('мёртвой зоны наверху нет: каждый шаг крупнее предыдущего', () => {
+  // Раньше 155 и 160 % давали ровно то же, что 150 %: множитель упирался в единицу
+  let prev = 0
+  for (let m = 100; m <= 160; m += 10) {
+    const fs = fsAt(m / 100)
+    assert.ok(fs >= prev, `${m} % дало ${fs} px, а ${m - 10} % — ${prev} px: размер уменьшился`)
+    if (m > 100) assert.ok(fs > prev, `${m} % дало тот же размер, что ${m - 10} % (${fs} px) — шаг не чувствуется`)
+    prev = fs
+  }
+})
+
+test('до 100 % всё как было: настройку не трогали — размер прежний', () => {
+  const было = hubSizes({ box: BOX, tiles: RU, space: SPACE, gold: null })
+  assert.deepEqual(hubSizes({ box: BOX, tiles: RU, space: SPACE, gold: null, menu: 1 }), было)
+  assert.ok(fsAt(0.7) < было.fs, 'уменьшение по-прежнему уменьшает')
+})
+
+test('даже при 160 % надпись остаётся внутри плитки', () => {
+  const fs = fsAt(1.6)
+  for (const t of RU) {
+    const lines = lineCount(t.words, SPACE, fs, BOX.w * SAFE, fltFor(t, fs))
+    assert.ok(Number.isFinite(lines), 'слово не поместилось в строку целиком')
+    assert.ok(lines * fs * LINE <= BOX.h, `надпись ${lines * fs * LINE} px выше плитки ${BOX.h} px`)
+  }
+})
+
+test('«КАССА» и при крупных надписях в полтора раза крупнее и влезает', () => {
+  const gold = KASSA(450, 75)
+  const r = hubSizes({ box: BOX, tiles: RU, space: SPACE, gold, menu: 1.6 })
+  assert.ok(r.gold > r.fs, 'КАССА должна быть крупнее остальных')
+  assert.ok(r.gold <= r.fs * GOLD, 'КАССА не крупнее полутора размеров надписи')
+  assert.ok(lineCount(gold.words, gold.space, r.gold, gold.w * SAFE, null) * r.gold * LINE <= gold.h, 'КАССА выше своей плитки')
+})
+
+test('крупные надписи: картинка ужимается, но не исчезает и надпись на неё не налезает', () => {
+  const pic = { ...PIC_SITE, min: Math.max(28, Math.round(PIC_SITE.min * 0.6)) }
+  const r = hubSizes({ box: APP, real: APP, tiles: RU, space: SPACE, gold: null, menu: 1.6, pic })
+  assert.ok(r.pic != null, 'при крупных надписях картинка должна считаться')
+  assert.ok(r.pic >= pic.min && r.pic <= pic.max, `картинка ${r.pic} px вне ${pic.min}–${pic.max}`)
+  assert.ok(picClear(RU, SPACE, r.fs, APP.w * SAFE, pic, r.pic), 'надпись налезает на картинку')
+})
+
+test('увеличив настройку, надпись не становится мельче прежней', () => {
+  const pic = { ...PIC_SITE, min: Math.max(28, Math.round(PIC_SITE.min * 0.6)) }
+  const было = hubSizes({ box: APP, real: APP, tiles: RU, space: SPACE, gold: null }).fs
+  const стало = hubSizes({ box: APP, real: APP, tiles: RU, space: SPACE, gold: null, menu: 1.6, pic }).fs
+  assert.ok(стало >= было, `при 160 % надпись ${стало} px мельче прежних ${было} px`)
+})
