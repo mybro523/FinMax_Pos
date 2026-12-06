@@ -530,7 +530,7 @@ export default function ProductForm({ value, onChange, autoFocus = 'barcode', ar
 
       {/* ── Состав: из какого сырья собирается товар (1.8.5); модуль «Сырьё и состав» (1.8.11) ── */}
       {!arrival && rawOn && (
-        <RecipeEditor value={value.recipe} onChange={(r) => set('recipe', r)} products={products} selfId={value.id} unit={u} />
+        <RecipeEditor value={value.recipe} onChange={(r) => set('recipe', r)} products={products} selfId={value.id} unit={u} price={value.price} />
       )}
 
       {/* ── Сырьё: не для прямой продажи (1.8.5); модуль «Сырьё и состав» (1.8.11) ── */}

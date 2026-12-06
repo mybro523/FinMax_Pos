@@ -6,9 +6,12 @@
 // Касса сама считает «можно собрать N» по остаткам ингредиентов: у неё есть весь список
 // товаров, поэтому доступность обновляется сразу, как только ингредиенты продаются.
 
-import { sellableUnits, unitCost, isVesovoy, gramsOfKg, kgText, KG } from './units.js'
+import { sellableUnits, unitCost, isVesovoy, gramsOfKg, kgText, opensPack, edinica, KG } from './units.js'
 
 const num = (v) => Number(v) || 0
+// Число из поля карточки: запятая — такая же десятичная точка (у дробного так считает
+// gramsOfKg, и у целых единиц должно быть так же, иначе «7,9 г» превратилось бы в ноль)
+const izPolya = (v) => Number(String(v ?? '').replace(',', '.')) || 0
 
 // Составной ли товар: есть непустой состав
 export const isComposite = (p) => Array.isArray(p?.recipe) && p.recipe.length > 0
@@ -24,13 +27,20 @@ export function ingredientOf(byId, id) {
 // Количество ингредиента из поля формы — в базовые единицы (штуки или тысячные у дробного).
 // Яйца «10» → 10; мука (кг) «0.2» → 200 граммов; молоко (л) «1» → 1000
 export const recipeBaseUnits = (ingredient, qty) =>
-  isVesovoy(ingredient) ? gramsOfKg(qty) : Math.max(0, Math.trunc(num(qty)))
+  isVesovoy(ingredient) ? gramsOfKg(qty) : Math.max(0, Math.trunc(izPolya(qty)))
 
 // Базовые единицы обратно в число для поля формы: 200 (г) → «0,2»; 10 (шт) → «10»
 export const recipeQtyText = (ingredient, units) => (isVesovoy(ingredient) ? kgText(units) : String(Math.max(0, Math.trunc(num(units)))))
 
-// Подпись единицы, в которой задаётся количество ингредиента в составе
-export const recipeUnitLabel = (ingredient) => (isVesovoy(ingredient) ? String(ingredient?.unit || 'кг') : 'шт')
+// Подпись единицы, в которой задаётся количество ингредиента в техкарте.
+// Дробный — своя единица («0,2 кг»). У остальных одна базовая единица — это одна штука
+// из вскрытой упаковки («шт»), а если упаковку не вскрывают — сама единица товара:
+// грамм муки, рулон плёнки, набор (1.8.32). Раньше тут всегда было «шт», и у сырья в
+// граммах подпись врала: «7 шт» вместо «7 г»
+export const recipeUnitLabel = (ingredient) => {
+  if (isVesovoy(ingredient)) return String(ingredient?.unit || 'кг')
+  return opensPack(ingredient) ? 'шт' : edinica(ingredient)
+}
 
 // ── Сколько составного товара можно собрать ──
 // По тому ингредиенту, которого хватает на наименьшее число штук. Нет ингредиента или

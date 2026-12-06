@@ -894,14 +894,17 @@ export default function NewArrival({ products, suppliers, onSaved, raw = false, 
 
             {/* Состав нового товара (1.8.7): задашь состав — товар составной, остаток ему
                 не начисляется (списывается сырьё при продаже). Модуль «Сырьё и состав» (1.8.11) */}
+            {/* vseTovary, а не products: на этой вкладке в products лежат только товары для
+                продажи, и сырьё — то, ради чего техкарта и нужна — в списке не нашлось бы */}
             {nov && rawOn && !raw && (
               <div className="prh-nov-recipe" style={{ marginTop: 10, paddingTop: 10, borderTop: '1px solid var(--border)' }}>
                 <RecipeEditor
                   value={form.recipe || []}
                   onChange={(r) => setForm({ recipe: r })}
-                  products={products}
+                  products={vseTovary}
                   selfId={null}
                   unit={novUnit}
+                  price={form.price}
                 />
               </div>
             )}

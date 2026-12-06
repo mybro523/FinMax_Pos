@@ -1,26 +1,50 @@
-import { useMemo, useRef, useState } from 'react'
-import { LuX, LuSearch } from 'react-icons/lu'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { LuX, LuSearch, LuPlus, LuSprout } from 'react-icons/lu'
 import NumberInput from './NumberInput'
+import { useToast } from './ui'
 import { useT } from '../lib/i18n'
-import { money } from '../db/store'
-import { isVesovoy } from '../lib/units'
+import { db, money, stockText } from '../db/store'
+import { useCan } from '../db/auth'
+import { EDINICY, isVesovoy, unitCost } from '../lib/units'
+import { generateEan13 } from '../lib/barcode'
 import { poiskZapros, tovarPodhodit } from '../lib/poisk'
-import { isComposite, compositeCost, recipeBaseUnits, recipeQtyText, recipeUnitLabel } from '../lib/recipe'
+import { isComposite, compositeBuildable, compositeCost, recipeBaseUnits, recipeQtyText, recipeUnitLabel } from '../lib/recipe'
 
-// ── Редактор состава (сырьё, 1.8.5) ──
-// Один редактор для карточки товара и для прихода. value — строки состава
-// { ingredientId, units, qty }: units — базовые единицы (штуки или тысячные у дробного),
-// qty — число в поле (в единице ингредиента). onChange(next) отдаёт новый массив строк.
-// products — все товары (ингредиенты и подсчёт себестоимости), selfId — id самого товара
-// (себя в состав класть нельзя; у нового товара его ещё нет — null), unit — единица товара
-// (для подписи «Количество — на 1 шт/кг»). Ингредиентом может быть любой обычный товар,
-// кроме самого товара и другого составного (вложенные составы не поддерживаются).
-export default function RecipeEditor({ value, onChange, products, selfId = null, unit = 'шт' }) {
+// Число из поля: пусто и мусор — ноль, запятая — как точка (та же мерка, что в lib/prihod)
+const num = (v) => {
+  const n = Number(String(v ?? '').trim().replace(',', '.'))
+  return Number.isFinite(n) ? n : 0
+}
+
+// ── Техкарта товара (сырьё, 1.8.5; переделана в 1.8.32) ──
+//
+// Из чего и сколько делается ОДНА штука готового товара. Один и тот же вид в карточке
+// товара и в приходе у нового товара. value — строки { ingredientId, units, qty }:
+// units — базовые единицы (штуки или тысячные у дробного), qty — число в поле (в единице
+// ингредиента). onChange(next) отдаёт новый массив строк.
+//
+// Было поле поиска: пустое, и пока не угадаешь название — непонятно, что вообще можно
+// положить. Теперь кнопка «Добавить» открывает готовый список (сырьё — сверху, с
+// остатками), а если нужного сырья в базе ещё нет, оно заводится прямо отсюда: иначе
+// приходится уходить со страницы и терять набранную карточку.
+//
+// products — все товары: из них берутся ингредиенты и считается себестоимость. selfId —
+// id самого товара (себя в техкарту класть нельзя; у нового его ещё нет — null).
+// unit — единица товара (подпись «на 1 шт»), price — его цена продажи (прибыль в итогах).
+export default function RecipeEditor({ value, onChange, products, selfId = null, unit = 'шт', price = '' }) {
   const t = useT()
+  const can = useCan()
+  const toast = useToast()
   const recipe = Array.isArray(value) ? value : []
-  const prodById = useMemo(() => new Map(products.map((p) => [p.id, p])), [products])
+  // Только что заведённое сырьё: в общий список оно попадёт, когда ответит сервер, а
+  // строка техкарты нужна сразу — иначе на миг показалось бы «удалённый товар»
+  const [svezhie, setSvezhie] = useState([])
+  const vse = useMemo(() => [...products, ...svezhie.filter((s) => !products.some((p) => p.id === s.id))], [products, svezhie])
+  const prodById = useMemo(() => new Map(vse.map((p) => [p.id, p])), [vse])
   const recipeIds = new Set(recipe.map((r) => r.ingredientId))
-  const ingredientOptions = products.filter((p) => p.id !== selfId && !recipeIds.has(p.id) && !isComposite(p))
+  // В техкарту можно класть любой товар и сырьё, кроме себя самого и другого составного
+  // (вложенные техкарты не поддерживаются)
+  const mozhno = vse.filter((p) => p.id !== selfId && !isComposite(p))
 
   const addIngredient = (id) => {
     if (!id || recipeIds.has(id)) return
@@ -32,60 +56,135 @@ export default function RecipeEditor({ value, onChange, products, selfId = null,
   }
   const removeIngredient = (id) => onChange(recipe.filter((r) => r.ingredientId !== id))
 
-  const composite = recipe.some((r) => Number(r.units) > 0)
-  // Себестоимость по составу — подсказкой (сумма стоимости ингредиентов)
-  const recipeCost = composite ? compositeCost({ recipe: recipe.map((r) => ({ ingredientId: r.ingredientId, units: r.units })) }, prodById) : 0
+  // ── Итоги техкарты ──
+  // Себестоимость одной штуки — сумма ингредиентов; «хватит на» — по тому ингредиенту,
+  // которого меньше всех. Считаем по заполненным строкам: пока количество не вписали,
+  // строка в расчёт не идёт
+  const zapolnennye = recipe.filter((r) => Number(r.units) > 0)
+  const composite = zapolnennye.length > 0
+  const tovarDlyaScheta = { recipe: zapolnennye.map((r) => ({ ingredientId: r.ingredientId, units: r.units })) }
+  const sebes = composite ? compositeCost(tovarDlyaScheta, prodById) : 0
+  const hvatit = composite ? compositeBuildable(tovarDlyaScheta, prodById) : 0
+  const cena = num(price)
+  const pribyl = cena - sebes
+  const nacenka = sebes > 0 ? Math.round((pribyl / sebes) * 100) : null
+  const stroka = (r) => {
+    const ing = prodById.get(r.ingredientId)
+    return ing ? unitCost(ing) * num(r.units) : 0
+  }
 
-  // ── Поиск ингредиента (1.8.9) ──
-  // Товаров бывают тысячи — вместо выпадающего списка поле поиска по названию и штрихкоду
-  // (как в «Товарах»): печатаешь — видишь совпадения, клик или Enter добавляет в состав.
-  // USB-сканер печатает штрихкод в это же поле. Камеры нет (ввод с клавиатуры)
-  const [query, setQuery] = useState('')
+  // ── Окно выбора ──
   const [open, setOpen] = useState(false)
-  const [active, setActive] = useState(0)
-  const inputRef = useRef(null)
+  const [query, setQuery] = useState('')
+  const [novoe, setNovoe] = useState(null) // форма «завести сырьё»: { name, unit } или null
+  const [busy, setBusy] = useState(false)
+  const poiskRef = useRef(null)
+  const panelRef = useRef(null)
   const z = useMemo(() => poiskZapros(query), [query])
-  const matches = useMemo(() => {
-    if (!query.trim()) return []
-    return ingredientOptions.filter((p) => tovarPodhodit(z, p.name, p.barcode)).slice(0, 8)
-  }, [z, ingredientOptions, query])
+  const svobodnye = useMemo(() => mozhno.filter((p) => !recipeIds.has(p.id)), [mozhno, recipe.length]) // eslint-disable-line react-hooks/exhaustive-deps
+  const nayden = useMemo(
+    () => (query.trim() ? svobodnye.filter((p) => tovarPodhodit(z, p.name, p.barcode)) : svobodnye),
+    [svobodnye, z, query],
+  )
+  const syrio = nayden.filter((p) => p.forSale === false)
+  const tovary = nayden.filter((p) => p.forSale !== false)
 
-  const pick = (p) => {
-    if (!p) return
+  useEffect(() => {
+    if (!open) return
+    // Окно открылось внизу страницы — подтянем его в видимую часть: иначе список и
+    // «Готово» остаются за краем, и кажется, что кнопка ничего не сделала
+    setTimeout(() => {
+      poiskRef.current?.focus()
+      panelRef.current?.scrollIntoView({ block: 'nearest' })
+    }, 0)
+  }, [open])
+  // Щелчок мимо окна закрывает его. Карточку товара при этом не трогаем: окно
+  // не настоящая модалка, а панель внутри формы (иначе Escape закрыл бы и карточку)
+  useEffect(() => {
+    if (!open) return undefined
+    const h = (e) => {
+      if (!panelRef.current?.contains(e.target)) zakryt()
+    }
+    document.addEventListener('mousedown', h)
+    return () => document.removeEventListener('mousedown', h)
+  }, [open])
+
+  function zakryt() {
+    setOpen(false)
+    setQuery('')
+    setNovoe(null)
+  }
+  const vybrat = (p) => {
     addIngredient(p.id)
     setQuery('')
-    setActive(0)
-    inputRef.current?.focus()
+    poiskRef.current?.focus()
   }
-  const onKey = (e) => {
-    if (e.key === 'ArrowDown') { e.preventDefault(); setOpen(true); setActive((a) => Math.min(a + 1, matches.length - 1)) }
-    else if (e.key === 'ArrowUp') { e.preventDefault(); setActive((a) => Math.max(a - 1, 0)) }
-    else if (e.key === 'Enter') { e.preventDefault(); pick(matches[active] || matches[0]) }
-    else if (e.key === 'Escape') { e.preventDefault(); setOpen(false) }
+
+  // Завести сырьё прямо отсюда: нулевой остаток, свой штрихкод, «не для продажи».
+  // Цены нет — себестоимость появится после первого прихода на это сырьё
+  async function zavestiSyrio() {
+    const name = String(novoe?.name || '').trim()
+    if (!name) return toast(t('Впишите название сырья'), 'err')
+    const ed = novoe?.unit || 'шт'
+    const barcode = generateEan13(vse.map((p) => p.barcode))
+    if (!barcode) return toast(t('Не удалось сгенерировать код'), 'err')
+    setBusy(true)
+    try {
+      const created = await db.push('products', {
+        name,
+        barcode,
+        category: '',
+        unit: ed,
+        unitsPerPack: isVesovoy({ unit: ed }) ? 1000 : 1,
+        cost: 0,
+        price: 0,
+        forSale: false,
+        stock: 0,
+        looseUnits: 0,
+      })
+      setSvezhie((s) => [...s, created])
+      addIngredient(created.id)
+      setNovoe(null)
+      setQuery('')
+      toast(`«${created.name}» ${t('заведено сырьём — остаток появится после прихода')}`)
+      poiskRef.current?.focus()
+    } catch (e) {
+      toast(e.message, 'err')
+    } finally {
+      setBusy(false)
+    }
   }
 
   return (
-    <div className="field" data-tour="pf.recipe">
-      <label>{t('Состав (из какого сырья собирается)')}</label>
-      <div className="tag-cat" style={{ marginTop: -2, marginBottom: 6 }}>
-        {t('Добавьте ингредиенты — при продаже они спишутся со склада автоматически.')} {t('Количество — на 1')} {t(unit)}.
+    <div className="field tehkarta" data-tour="pf.recipe">
+      <label>{t('Техкарта — из чего делается 1')} {t(unit)}</label>
+      <div className="tag-cat" style={{ marginTop: -2, marginBottom: 8 }}>
+        {t('Сколько сырья уходит на одну штуку. При продаже оно спишется само.')}
       </div>
-      {recipe.length > 0 && (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginBottom: 8 }}>
+
+      {recipe.length > 0 ? (
+        <div className="tk-rows">
           {recipe.map((r) => {
             const ing = prodById.get(r.ingredientId)
             return (
-              <div key={r.ingredientId} style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-                <span style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis' }}>{ing ? ing.name : t('удалённый товар')}</span>
-                <div style={{ width: 104, flexShrink: 0 }}>
-                  <NumberInput integer={!isVesovoy(ing)} value={r.qty ?? recipeQtyText(ing, r.units)} onChange={(e) => setIngredientQty(r.ingredientId, e.target.value)} placeholder="0" />
+              <div className="tk-row" key={r.ingredientId}>
+                <span className="tk-name">{ing ? ing.name : t('удалённый товар')}</span>
+                <div className="tk-qty">
+                  <NumberInput
+                    integer={!isVesovoy(ing)}
+                    value={r.qty ?? recipeQtyText(ing, r.units)}
+                    onChange={(e) => setIngredientQty(r.ingredientId, e.target.value)}
+                    placeholder="0"
+                    aria-label={`${t('Сколько уходит')}: ${ing ? ing.name : ''}`}
+                  />
                 </div>
-                <span className="tag-cat" style={{ width: 30, flexShrink: 0 }}>{t(recipeUnitLabel(ing))}</span>
+                <span className="tk-ed">{t(recipeUnitLabel(ing))}</span>
+                <span className="tk-sum">{Number(r.units) > 0 ? money(stroka(r)) : '—'}</span>
                 <button
                   type="button"
+                  className="tk-del"
                   onClick={() => removeIngredient(r.ingredientId)}
                   aria-label={`${t('Убрать')}: ${ing ? ing.name : ''}`}
-                  style={{ background: 'none', border: 'none', color: 'var(--danger)', display: 'inline-flex', padding: 0, cursor: 'pointer', flexShrink: 0 }}
                 >
                   <LuX size={15} />
                 </button>
@@ -93,58 +192,128 @@ export default function RecipeEditor({ value, onChange, products, selfId = null,
             )
           })}
         </div>
+      ) : (
+        <div className="tk-pusto">{t('Техкарта пустая — товар продаётся как обычный, со своим остатком.')}</div>
       )}
-      {/* Поле поиска ингредиента с выпадающими совпадениями */}
-      <div style={{ position: 'relative' }}>
-        <LuSearch size={15} aria-hidden="true" style={{ position: 'absolute', left: 10, top: '50%', transform: 'translateY(-50%)', color: 'var(--muted)', pointerEvents: 'none' }} />
-        <input
-          ref={inputRef}
-          value={query}
-          onChange={(e) => { setQuery(e.target.value); setActive(0); setOpen(true) }}
-          onFocus={() => setOpen(true)}
-          onBlur={() => setTimeout(() => setOpen(false), 120)}
-          onKeyDown={onKey}
-          placeholder={t('Поиск по названию или штрихкоду…')}
-          aria-label={t('Поиск по названию или штрихкоду…')}
-          autoComplete="off"
-          spellCheck={false}
-          style={{ width: '100%', paddingLeft: 32 }}
-        />
-        {open && query.trim() !== '' && (
-          <ul
-            role="listbox"
-            style={{
-              position: 'absolute', zIndex: 50, left: 0, right: 0, top: '100%', marginTop: 3,
-              maxHeight: 260, overflowY: 'auto', listStyle: 'none', margin: 0, padding: 4,
-              background: 'var(--card)', border: '1px solid var(--border)', borderRadius: 8, boxShadow: '0 10px 28px rgba(0,0,0,.22)',
-            }}
-          >
-            {matches.length === 0 && (
-              <li style={{ padding: '8px 10px', color: 'var(--muted)' }}>{t('Ничего не найдено')}</li>
-            )}
-            {matches.map((p, i) => (
-              <li
-                key={p.id}
-                role="option"
-                aria-selected={i === active}
-                onMouseDown={(e) => { e.preventDefault(); pick(p) }}
-                onMouseEnter={() => setActive(i)}
-                style={{
-                  padding: '7px 10px', borderRadius: 6, cursor: 'pointer',
-                  display: 'flex', justifyContent: 'space-between', gap: 10, alignItems: 'center',
-                  background: i === active ? 'var(--hover)' : 'transparent',
+
+      {/* Кнопка и окно выбора — рядом: окно открывается прямо под кнопкой */}
+      <div className="tk-pick" ref={panelRef}>
+        <button type="button" className="btn ghost tk-add" onClick={() => (open ? zakryt() : setOpen(true))} data-testid="tk-add">
+          <span className="ic"><LuPlus size={16} /></span> {t('Добавить')}
+        </button>
+
+        {open && (
+          <div className="tk-panel" data-testid="tk-panel">
+            <div className="tk-panel-head">
+              <LuSearch size={15} aria-hidden="true" />
+              <input
+                ref={poiskRef}
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Escape') {
+                    // Своё окно закрываем сами и выше не пускаем: иначе Escape закрыл бы
+                    // и карточку товара, в которой оно открыто
+                    e.preventDefault()
+                    e.stopPropagation()
+                    zakryt()
+                  } else if (e.key === 'Enter') {
+                    e.preventDefault()
+                    if (nayden.length) vybrat(nayden[0])
+                  }
                 }}
-              >
-                <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{p.name}</span>
-                <span className="tag-cat" style={{ flexShrink: 0 }}>{p.barcode || '—'}</span>
-              </li>
-            ))}
-          </ul>
+                placeholder={t('Поиск по названию или штрихкоду…')}
+                aria-label={t('Поиск по названию или штрихкоду…')}
+                autoComplete="off"
+                spellCheck={false}
+              />
+            </div>
+
+            <div className="tk-list">
+              {syrio.length > 0 && <div className="tk-group">{t('Сырьё')}</div>}
+              {syrio.map((p) => (
+                <ItemRow key={p.id} p={p} onPick={vybrat} />
+              ))}
+              {tovary.length > 0 && <div className="tk-group">{t('Товары')}</div>}
+              {tovary.map((p) => (
+                <ItemRow key={p.id} p={p} onPick={vybrat} />
+              ))}
+              {nayden.length === 0 && (
+                <div className="tk-nothing">
+                  {query.trim()
+                    ? t('Ничего не найдено')
+                    : mozhno.length === 0
+                      ? t('Сырья и товаров пока нет')
+                      : t('Всё, что есть, уже в техкарте')}
+                </div>
+              )}
+            </div>
+
+            {/* Нужного сырья ещё нет в базе — заводим прямо здесь, не уходя со страницы */}
+            {can('products.create') && (
+              <div className="tk-new">
+                {novoe ? (
+                  <div className="tk-new-form">
+                    <input
+                      value={novoe.name}
+                      onChange={(e) => setNovoe({ ...novoe, name: e.target.value })}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') { e.preventDefault(); zavestiSyrio() }
+                        if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); setNovoe(null) }
+                      }}
+                      placeholder={t('Название сырья')}
+                      aria-label={t('Название сырья')}
+                      autoFocus
+                      data-testid="tk-new-name"
+                    />
+                    <select value={novoe.unit} onChange={(e) => setNovoe({ ...novoe, unit: e.target.value })} aria-label={t('Единица')}>
+                      {EDINICY.map((e) => (
+                        <option key={e.v} value={e.v}>{t(e.v)} — {t(e.name)}</option>
+                      ))}
+                    </select>
+                    <button type="button" className="btn" disabled={busy} onClick={zavestiSyrio} data-testid="tk-new-ok">
+                      {t('Завести')}
+                    </button>
+                    <button type="button" className="btn ghost" onClick={() => setNovoe(null)}>{t('Отмена')}</button>
+                  </div>
+                ) : (
+                  <button type="button" className="btn ghost" onClick={() => setNovoe({ name: query.trim(), unit: 'шт' })} data-testid="tk-new">
+                    <span className="ic"><LuSprout size={16} /></span> {t('Завести новое сырьё')}
+                  </button>
+                )}
+              </div>
+            )}
+
+            <div className="tk-panel-foot">
+              <button type="button" className="btn" onClick={zakryt} data-testid="tk-done">{t('Готово')}</button>
+            </div>
+          </div>
         )}
       </div>
-      {composite && recipeCost > 0 && (
-        <div className="tag-cat" style={{ marginTop: 6 }}>{t('Себестоимость по составу')}: {money(recipeCost)} · {t('остаток не ведётся — списывается сырьё')}</div>
+
+      {composite && (
+        <div className="tk-itogi" data-testid="tk-itogi">
+          <span>{t('Себестоимость 1')} {t(unit)}: <b>{money(sebes)}</b></span>
+          {cena > 0 && (
+            <span>
+              {t('цена')}: <b>{money(cena)}</b> · {t('прибыль')}: <b className={pribyl < 0 ? 'tk-minus' : ''}>{money(pribyl)}</b>
+              {nacenka !== null && ` (${nacenka}%)`}
+            </span>
+          )}
+          <span>{t('Из остатков хватит на')} <b>{hvatit}</b> {t(unit)}</span>
+          <span className="tk-note">{t('остаток не ведётся — списывается сырьё')}</span>
+        </div>
       )}
     </div>
+  )
+}
+
+// Строка списка: название, сколько есть в магазине
+function ItemRow({ p, onPick }) {
+  return (
+    <button type="button" className="tk-item" onClick={() => onPick(p)}>
+      <span className="tk-item-name">{p.name}</span>
+      <span className="tk-item-ost">{stockText(p)}</span>
+    </button>
   )
 }
