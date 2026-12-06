@@ -1,5 +1,5 @@
 import { useState, useMemo, useEffect } from 'react'
-import { LuTrash2, LuPencil, LuList, LuPackagePlus, LuWallet, LuChartColumn, LuSearch, LuRotateCcw, LuUndo2, LuTag, LuReceiptText, LuWarehouse } from 'react-icons/lu'
+import { LuTrash2, LuPencil, LuList, LuPackagePlus, LuWallet, LuChartColumn, LuSearch, LuRotateCcw, LuUndo2, LuTag, LuReceiptText, LuWarehouse, LuWheat } from 'react-icons/lu'
 import { useLocation, useNavigate } from 'react-router-dom'
 import Layout from '../components/Layout'
 import StickyBar, { useTelefon } from '../components/StickyBar'
@@ -21,7 +21,7 @@ import { skachatXlsx } from '../lib/excel'
 import { qtyText as unitsText } from '../lib/otchety'
 import { pct } from '../lib/prihod'
 import { useDolgiPostavshikam } from './SupplierDebts'
-import { usePrihod, setPrihod, blankForm } from './prihod/store'
+import { usePrihod, setPrihod, setRejim, stashLines, blankForm } from './prihod/store'
 import SupplierColumn from './prihod/SupplierColumn'
 import { SupplierPick } from './prihod/SupplierPick'
 import NewArrival from './prihod/NewArrival'
@@ -88,6 +88,13 @@ export default function Arrivals() {
   const paymentsCached = useCollection('supplierPayments')
   const returnsCached = useCollection('supplierReturns')
   const supView = can('suppliers.view')
+  // ── Приход сырья — своя вкладка и своя накладная (1.8.30) ──
+  // Сырьё переехало в свой раздел меню, и приход у него свой: в «Новом поступлении»
+  // ищутся только товары для продажи, в «Приходе сырья» — только сырьё. Модуль
+  // «Сырьё и состав» выключен — вкладки нет, а «Новое поступление» работает как раньше
+  const rawOn = useModul('raw')
+  const tovary = useMemo(() => (rawOn ? products.filter((p) => p.forSale !== false) : products), [products, rawOn])
+  const syrio = useMemo(() => products.filter((p) => p.forSale === false), [products])
   // Склад (1.8.0): «Свой склад» слева — перенос со склада в магазин
   const skladMove = can('sklad.view') && can('sklad.move')
   const skladBatches = useCollectionIf('skladBatches', skladMove)
@@ -100,12 +107,21 @@ export default function Arrivals() {
   useEffect(() => {
     const params = new URLSearchParams(location.search)
     if (params.get('kuda') === 'sklad') {
-      if (can('arrivals.create')) setPrihod({ tab: 'new', kuda: 'sklad', svoySklad: false })
+      if (can('arrivals.create')) {
+        setRejim('tovar')
+        setPrihod({ tab: 'new', kuda: 'sklad', svoySklad: false })
+      }
       navigate('/arrivals', { replace: true })
       return
     }
     if (params.get('nov') === '1') {
-      if (can('products.create')) setPrihod({ tab: 'new', sub: 'add', svoySklad: false, form: { ...blankForm(), nov: true } })
+      // «Сырьё → Добавить сырьё» (1.8.30) ведёт в свою вкладку: товар заведётся сырьём.
+      // Накладные меняем местами ДО того, как кладём форму, иначе её бы сразу отложило
+      const vSyrio = params.get('syrio') === '1' && rawOn
+      if (can('products.create')) {
+        setRejim(vSyrio ? 'syrio' : 'tovar')
+        setPrihod({ tab: vSyrio ? 'newRaw' : 'new', sub: 'add', svoySklad: false, form: { ...blankForm(), nov: true, novRaw: vSyrio } })
+      }
       navigate('/arrivals', { replace: true })
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -130,14 +146,23 @@ export default function Arrivals() {
   }, [st.supplierId, suppliers.length, sup])
 
   // ── Вкладки ──
+  // Строк в накладной: рабочая лежит в st.lines, отложенная — в st.stash (1.8.30)
+  const strok = (rejim) => (st.rejim === rejim ? st.lines.length : stashLines(st))
   const TABS = [
     { key: 'journal', label: t('Поступления'), Icon: LuList, tour: 'arr.tab-journal', ok: true },
-    { key: 'new', label: t('Новое поступление'), Icon: LuPackagePlus, tour: 'arr.new', ok: can('arrivals.create'), badge: st.lines.length },
+    { key: 'new', label: t('Новое поступление'), Icon: LuPackagePlus, tour: 'arr.new', ok: can('arrivals.create'), badge: strok('tovar') },
+    { key: 'newRaw', label: t('Приход сырья'), Icon: LuWheat, tour: 'arr.tab-raw', ok: rawOn && can('arrivals.create'), badge: strok('syrio') },
     { key: 'return', label: t('Возврат'), Icon: LuUndo2, tour: 'arr.tab-return', ok: true, badge: st.ret.lines.length },
     { key: 'balance', label: t('Платежи и баланс'), Icon: LuWallet, tour: 'arr.tab-balance', ok: supView },
     { key: 'reports', label: t('Отчёты'), Icon: LuChartColumn, tour: 'arr.tab-reports', ok: supView },
   ].filter((x) => x.ok)
   const tab = TABS.some((x) => x.key === st.tab) ? st.tab : 'journal'
+  // «Новое поступление» и «Приход сырья» — две разные накладные: при переходе между ними
+  // черновики меняются местами (prihod/store.js, setRejim), набранное не теряется
+  const goTab = (key) => {
+    if (key === 'new' || key === 'newRaw') setRejim(key === 'newRaw' ? 'syrio' : 'tovar')
+    setPrihod({ tab: key })
+  }
 
   // ── Поступления: журнал ──
   const [jq, setJq] = useState('')
@@ -336,7 +361,7 @@ export default function Arrivals() {
             // Поставщика выбрали — дальше сканируют товар: курсор в «Штрихкод» открытой
             // формы. Иначе он остался бы на кнопке поставщика, и Enter от сканера снял бы
             // выбор. На телефоне не трогаем: там фокус в поле открывает клавиатуру
-            const field = tab === 'new' ? 'prh-q' : tab === 'return' ? 'ret-q' : ''
+            const field = tab === 'new' || tab === 'newRaw' ? 'prh-q' : tab === 'return' ? 'ret-q' : ''
             if (id && field && window.matchMedia?.('(pointer: fine)').matches) setTimeout(() => document.getElementById(field)?.focus(), 0)
           }}
           showDebt={supView}
@@ -347,7 +372,7 @@ export default function Arrivals() {
 
         {/* prh-main-new: на вкладке «Новое поступление» период ни на что не влияет — на телефоне
             он спрятан (m-prihod.css), до формы меньше листать; набранные даты при этом не теряются */}
-        <div className={'prh-main' + (tab === 'new' ? ' prh-main-new' : '')}>
+        <div className={'prh-main' + (tab === 'new' || tab === 'newRaw' ? ' prh-main-new' : '')}>
           {svoySklad ? (
             <div className="panel" data-testid="svoy-sklad-panel">
               <h2><span className="h2-title"><span className="ic"><LuWarehouse size={17} /></span>{t('Приход со своего склада')}</span></h2>
@@ -362,7 +387,7 @@ export default function Arrivals() {
 
           <div className="prh-tabs" role="tablist" data-tour="arr.tabs">
             {TABS.map(({ key, label, Icon, tour, badge }) => (
-              <button key={key} type="button" role="tab" aria-selected={tab === key} className={tab === key ? 'active' : ''} data-tour={tour} onClick={() => setPrihod({ tab: key })}>
+              <button key={key} type="button" role="tab" aria-selected={tab === key} className={tab === key ? 'active' : ''} data-tour={tour} onClick={() => goTab(key)}>
                 <Icon size={16} /> {label}
                 {badge ? <span className="prh-badge">{badge}</span> : null}
               </button>
@@ -423,9 +448,16 @@ export default function Arrivals() {
             </div>
           )}
 
-          {tab === 'new' && (
+          {/* Приход товара и приход сырья — один и тот же экран, разные списки для поиска
+              и своя накладная у каждого (1.8.30). vse — весь список: по нему проверяются
+              повторы штрихкода и генерируется внутренний код, иначе сырьё получило бы код,
+              уже занятый товаром */}
+          {(tab === 'new' || tab === 'newRaw') && (
             <NewArrival
-              products={products}
+              key={tab}
+              raw={tab === 'newRaw'}
+              products={tab === 'newRaw' ? syrio : tovary}
+              vse={products}
               suppliers={suppliers}
               onSaved={() => {
                 setPrihod({ tab: 'journal' })

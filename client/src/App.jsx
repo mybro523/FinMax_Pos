@@ -219,6 +219,9 @@ function AuthedApp({ user }) {
           <Route path="/dashboard" element={guarded('dashboard.view', <Dashboard />)} />
           <Route path="/pos" element={guarded('pos.sell', <Pos />)} />
           <Route path="/products" element={guarded('products.view', <Products />)} />
+          {/* Сырьё (1.8.30) — тот же экран, отбор «не для продажи». Модуль «Сырьё и состав»
+              выключен — guarded уводит с адреса на главный экран (lib/moduli.js) */}
+          <Route path="/syrio" element={guarded('products.view', <Products raw />)} />
           <Route path="/arrivals" element={guarded('arrivals.view', <Arrivals />)} />
           <Route path="/expiry" element={guarded('expiry.view', <Expiry />)} />
           <Route path="/deferred" element={guarded('deferred.view', <Deferred />)} />

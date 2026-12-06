@@ -136,10 +136,12 @@ test('метки в цикле меню на месте', () => {
   assert.ok(home.includes("data-tour={'nav:' + n.to}"), 'у плиток меню пропала метка тура')
 })
 
-test('порядок плиток меню — как попросил владелец (5 × 5 с «Складом», касса на две клетки)', () => {
+// 1.8.30: сырьё стало своим разделом (рядом с «Товарами») — 25 разделов, шесть рядов.
+// Последний ряд неполный: он растягивается на всю ширину (Home.jsx, spans)
+test('порядок плиток меню — как попросил владелец (касса на две клетки, «Сырьё» рядом с «Товарами»)', () => {
   assert.deepEqual(адресаМеню(), [
     '/dashboard', '/pos', '/shift', '/debts', '/discounts', '/deferred', '/sales-report', '/arrivals',
-    '/products', '/sklad', '/returns', '/writeoffs', '/expiry', '/inventory', '/orders', '/suppliers',
+    '/products', '/syrio', '/sklad', '/returns', '/writeoffs', '/expiry', '/inventory', '/orders', '/suppliers',
     '/supplier-report', '/incomes', '/expenses', '/reports', '/employees', '/roles', '/obuchenie', '/settings',
   ])
 })

@@ -23,7 +23,7 @@ import { AddCategoryBtn } from '../../components/CategorySelect'
 import { generateEan13, isInternalBarcode } from '../../lib/barcode'
 import { useCategories, categoryOptions, categoryNames } from '../../lib/categories'
 import { priceFromMarkup, markupOf } from '../../lib/pricing'
-import { retyped } from '../../lib/pick'
+import { productByCode, retyped } from '../../lib/pick'
 import {
   lineFromProduct, lineCost, lineTotal, lineRetail, lineUnits, summary, qtyText, packText, lineProblem, toItem,
   piecePrice, ownPiece, pieceChanged, discCost, n2, pct, num, packFromField, packField, withPack, packChanged, packAsk, kop,
@@ -50,7 +50,12 @@ import ProductPick, { kPolyuShtrihkoda } from './ProductPick'
 // В поле количества или цены мог «выстрелить» сканер: для них таких чисел не бывает
 const looksLikeScan = (v) => String(v ?? '').replace(/\D/g, '').length >= 8
 
-export default function NewArrival({ products, suppliers, onSaved }) {
+// raw — вкладка «Приход сырья» (1.8.30): тот же экран, но ищется и заводится только сырьё.
+// products — список для поиска (товары ИЛИ сырьё), vse — весь список: по нему проверяются
+// повторы штрихкода и генерируется внутренний код. Без vse сырью достался бы код, уже
+// занятый товаром, а отсканированный товар выглядел бы «незнакомым» без объяснения
+export default function NewArrival({ products, suppliers, onSaved, raw = false, vse }) {
+  const vseTovary = vse || products
   const t = useT()
   const can = useCan()
   // Модуль «Срок годности» выключен у магазина — поля срока в приходе нет
@@ -111,12 +116,12 @@ export default function NewArrival({ products, suppliers, onSaved }) {
   const nov = !!form.nov && !editing && !chosen
   // «Сырьё — не для продажи» (1.8.8): у нового товара флаг в форме, у существующего
   // (выбранного или правимой строки) — читаем из карточки и переключаем сразу
-  const rawProd = chosen || (editing ? products.find((p) => p.id === editing.productId) || null : null)
-  const isRaw = nov ? !!form.novRaw : rawProd ? rawProd.forSale === false : false
+  const rawProd = chosen || (editing ? vseTovary.find((p) => p.id === editing.productId) || null : null)
+  const isRaw = raw || (nov ? !!form.novRaw : rawProd ? rawProd.forSale === false : false)
   const canRaw = nov ? can('products.create') : !!rawProd && can('products.edit')
   // Новый товар с составом — составной (1.8.10): своего остатка/закупки у него нет,
   // поэтому поля про количество, цену поставщика, скидку, срок и упаковку не нужны
-  const novComposite = nov && rawOn && (Array.isArray(form.recipe) ? form.recipe : []).some((r) => Number(r.units) > 0)
+  const novComposite = nov && rawOn && !raw && (Array.isArray(form.recipe) ? form.recipe : []).some((r) => Number(r.units) > 0)
   const novLine = nov
     ? {
         ...lineFromProduct({ id: null, name: String(form.q || '').trim(), barcode: String(form.code || '').trim(), category: form.novCat || '', unit: novUnit, unitsPerPack: novUpp }),
@@ -175,6 +180,19 @@ export default function NewArrival({ products, suppliers, onSaved }) {
     else setFocusQty((n) => n + 1)
   }
 
+  // ── Штрихкод из соседней вкладки (1.8.30) ──
+  // На «Приходе сырья» отсканировали обычный товар (или наоборот): в списке этой вкладки
+  // его нет, и форма предложила бы завести новый товар с этим же кодом — вышел бы двойник.
+  // Поэтому говорим прямо, что это и где его оформлять
+  function chuzhoyPoKodu(code) {
+    const p = productByCode(vseTovary, code)
+    return p && !products.some((x) => x.id === p.id) ? p : null
+  }
+  function skazatProChuzhoy(p) {
+    toast(`«${p.name}» — ${tr(raw ? 'это товар, а не сырьё. Оформите его на вкладке «Новое поступление»' : 'это сырьё. Оформите его на вкладке «Приход сырья»')}`, 'err')
+    beepError()
+  }
+
   function clearForm() {
     setPrihod((x) => ({ form: { ...blankForm(), disc: x.discAll ? x.form.disc : '' } }))
     focusScan()
@@ -183,7 +201,7 @@ export default function NewArrival({ products, suppliers, onSaved }) {
   // Сгенерировать внутренний штрихкод новому товару (1.8.7): как в карточке товара —
   // внутренний EAN-13, его печатают этикеткой. Форма при этом становится «новым товаром»
   function genCode() {
-    const code = generateEan13(products.map((p) => p.barcode))
+    const code = generateEan13(vseTovary.map((p) => p.barcode))
     if (!code) return toast(tr('Не удалось сгенерировать код'), 'err')
     startNew({ code, quiet: true })
     toast(tr('Штрихкод сгенерирован — распечатайте и наклейте на упаковку'))
@@ -195,7 +213,13 @@ export default function NewArrival({ products, suppliers, onSaved }) {
     if (nov) return setForm({ novRaw: checked })
     if (!rawProd) return
     db.update('products', rawProd.id, { forSale: !checked })
-      .then(() => toast(checked ? `«${rawProd.name}» ${tr('помечен как сырьё — скрыт из кассы')}` : `«${rawProd.name}» ${tr('снова в продаже')}`))
+      .then(() => {
+        if (!checked) return toast(`«${rawProd.name}» ${tr('снова в продаже')}`)
+        // Товар стал сырьём — в этой накладной его больше не ищут (1.8.30). Форму
+        // освобождаем, иначе в ней остался бы товар, которого на вкладке уже нет
+        toast(`«${rawProd.name}» ${tr('помечен как сырьё — скрыт из кассы, приход оформляют на вкладке «Приход сырья»')}`)
+        clearForm()
+      })
       .catch((e) => toast(tr(e.message), 'err'))
   }
 
@@ -347,9 +371,11 @@ export default function NewArrival({ products, suppliers, onSaved }) {
       const problem = lineProblem(draft)
       if (problem) return toast(`«${name}»: ${tr(problem)}`, 'err')
     }
-    const barcode = normalizeScan(String(form.code || '').trim()) || generateEan13(products.map((p) => p.barcode))
+    // Код ищем и генерируем по ВСЕМ товарам (1.8.30): на «Приходе сырья» в products лежит
+    // только сырьё, и повтор кода с обычным товаром иначе остался бы незамеченным
+    const barcode = normalizeScan(String(form.code || '').trim()) || generateEan13(vseTovary.map((p) => p.barcode))
     if (!barcode) return toast(tr('Не удалось сгенерировать код'), 'err')
-    const dup = products.find((p) => p.barcode && canonBarcode(p.barcode) === canonBarcode(barcode))
+    const dup = vseTovary.find((p) => p.barcode && canonBarcode(p.barcode) === canonBarcode(barcode))
     if (dup) return toast(tr('Такой штрихкод уже есть') + ': ' + dup.name, 'err')
     const f = {
       ...emptyProduct,
@@ -374,7 +400,7 @@ export default function NewArrival({ products, suppliers, onSaved }) {
       // Состав: productPayload сам сделает товар составным и обнулит остаток
       recipe,
       // Сырьё — не для продажи (1.8.8): скрыт из кассы (только при включённом модуле)
-      forSale: rawOn && form.novRaw ? false : true,
+      forSale: rawOn && (raw || form.novRaw) ? false : true,
     }
     setSavingNew(true)
     try {
@@ -424,7 +450,8 @@ export default function NewArrival({ products, suppliers, onSaved }) {
       {/* ── Накладная ── */}
       <section className="panel prh-sheet" data-tour="af.line">
         <div className="prh-sheet-head">
-          <h2><span className="h2-title"><span className="ic"><LuReceipt size={17} /></span>{t('Накладная')}</span></h2>
+          {/* На вкладке сырья в заголовке видно, какая это накладная: их две (1.8.30) */}
+          <h2><span className="h2-title"><span className="ic"><LuReceipt size={17} /></span>{t(raw ? 'Накладная на сырьё' : 'Накладная')}</span></h2>
           <div className="prh-sheet-search">
             <LuSearch size={15} aria-hidden="true" />
             <input value={lq} onChange={(e) => setLq(e.target.value)} placeholder={t('Поиск по строкам…')} aria-label={t('Поиск по строкам…')} />
@@ -546,7 +573,7 @@ export default function NewArrival({ products, suppliers, onSaved }) {
       <section className="panel prh-form">
         <div className="prh-subtabs" role="tablist">
           <button type="button" role="tab" aria-selected={sub === 'add'} className={sub === 'add' ? 'active' : ''} data-tour="af.tab-add" onClick={() => setPrihod({ sub: 'add' })}>
-            <LuPlus size={15} /> {editing ? t('Правка строки') : t('Добавить товар')}
+            <LuPlus size={15} /> {editing ? t('Правка строки') : t(raw ? 'Добавить сырьё' : 'Добавить товар')}
           </button>
           <button type="button" role="tab" aria-selected={sub === 'sel'} className={sub === 'sel' ? 'active' : ''} data-tour="af.tab-sel" onClick={() => setPrihod({ sub: 'sel' })}>
             <LuListChecks size={15} /> {t('Отмеченные строки')}{checked.length ? <span className="prh-badge">{checked.length}</span> : null}
@@ -584,10 +611,18 @@ export default function NewArrival({ products, suppliers, onSaved }) {
                   nameRef={nameRef}
                   onPick={choose}
                   onEnterChosen={() => setFocusQty((n) => n + 1)}
-                  onUnknownCode={(barcode) => (can('products.create') ? startNew({ code: barcode }) : toast(tr('Товар с таким штрихкодом не найден'), 'err'))}
+                  onUnknownCode={(barcode) => {
+                    const chuzhoy = chuzhoyPoKodu(barcode)
+                    if (chuzhoy) return skazatProChuzhoy(chuzhoy)
+                    return can('products.create') ? startNew({ code: barcode }) : toast(tr('Товар с таким штрихкодом не найден'), 'err')
+                  }}
                   onUnknownName={(name) => (can('products.create') ? startNew({ q: name }) : toast(tr('Товар не найден'), 'err'))}
-                  // Ушли из поля с кодом или названием, которого в базе нет, — сразу «новый товар»
-                  onLeaveUnknown={(v) => can('products.create') && startNew({ ...v, quiet: true })}
+                  // Ушли из поля с кодом или названием, которого в базе нет, — сразу «новый товар».
+                  // Код из соседней вкладки новым товаром не становится (1.8.30)
+                  onLeaveUnknown={(v) => {
+                    if (v.code && chuzhoyPoKodu(v.code)) return
+                    if (can('products.create')) startNew({ ...v, quiet: true })
+                  }}
                   // Новый товар без штрихкода — кнопка-палочка генерирует внутренний код (1.8.7)
                   onGenerateCode={can('products.create') ? genCode : undefined}
                 />
@@ -850,7 +885,7 @@ export default function NewArrival({ products, suppliers, onSaved }) {
 
             {/* Сырьё — не для продажи (1.8.8): новый товар создаётся с флагом; существующий
                 помечается сразу. Скрывает товар из кассы (ингредиенты состава) */}
-            {rawOn && (nov || rawProd) && canRaw && (
+            {rawOn && !raw && (nov || rawProd) && canRaw && (
               <label className="prh-raw" style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', marginTop: 10 }}>
                 <input type="checkbox" checked={isRaw} onChange={(e) => toggleRaw(e.target.checked)} style={{ width: 16, height: 16 }} />
                 <span>{t('Сырьё — не для продажи (скрыть из кассы)')}</span>
@@ -859,7 +894,7 @@ export default function NewArrival({ products, suppliers, onSaved }) {
 
             {/* Состав нового товара (1.8.7): задашь состав — товар составной, остаток ему
                 не начисляется (списывается сырьё при продаже). Модуль «Сырьё и состав» (1.8.11) */}
-            {nov && rawOn && (
+            {nov && rawOn && !raw && (
               <div className="prh-nov-recipe" style={{ marginTop: 10, paddingTop: 10, borderTop: '1px solid var(--border)' }}>
                 <RecipeEditor
                   value={form.recipe || []}

@@ -47,10 +47,19 @@ const sledUzko = (cb) => {
 const uzko = () => !!mqUzko()?.matches
 const useTelefon = () => useSyncExternalStore(sledUzko, uzko, () => false)
 
-export default function Products() {
+// ── Два раздела из одного экрана (1.8.30) ──
+// До этого сырьё было вкладкой внутри «Товаров». По просьбе владельца оно стало своим
+// разделом меню: список, поиск, категории и правка у них одни и те же, разный только
+// отбор (продаётся / не продаётся) и название. raw — это раздел «Сырьё».
+export default function Products({ raw = false }) {
   const products = useCollection('products')
-  // Для составных товаров «остаток» = сколько можно собрать из ингредиентов (1.8.5)
+  // Для составных товаров «остаток» = сколько можно собрать из ингредиентов (1.8.5).
+  // Считается по ВСЕМ товарам: ингредиенты составного — как раз сырьё из соседнего раздела
   const byId = useMemo(() => new Map(products.map((p) => [p.id, p])), [products])
+  // Товары этого раздела. Остальной экран (проверка штрихкода на повтор, состав, история)
+  // по-прежнему смотрит на весь список: товар и сырьё живут в одной базе
+  const svoi = useMemo(() => products.filter((p) => (raw ? p.forSale === false : p.forSale !== false)), [products, raw])
+  const nazvanie = raw ? 'Сырьё' : 'Товары'
   const t = useT()
   const toast = useToast()
   const dialog = useDialog()
@@ -62,14 +71,11 @@ export default function Products() {
   const nav = useNavigate()
   // Модуль «Срок годности» выключен у магазина — столбца «Годен до» нет ни в таблице, ни в выгрузке
   const srokOn = useModul('expiry')
-  // Модуль «Сырьё и состав» (1.8.11): выключен — вкладок «Сырьё»/«Все» нет, показываем
-  // только товары для продажи (как было до появления сырья)
-  const rawOn = useModul('raw')
+  // Модуль «Сырьё и состав» (1.8.11) здесь не спрашивается: выключен — раздела «Сырьё»
+  // нет вовсе (lib/moduli.js прячет и плитку, и адрес), а «Товары» и так показывают
+  // только то, что продаётся
   const [q, setQ] = useState('')
   const [cat, setCat] = useState('Все')
-  // Сырьё отдельно от обычных товаров (1.8.7): 'sale' — для продажи (по умолчанию, сырьё
-  // скрыто), 'raw' — только сырьё («не для продажи»), 'all' — всё вместе
-  const [scope, setScope] = useState('sale')
   const [edit, setEdit] = useState(null) // объект формы или null
   const [labelFor, setLabelFor] = useState(null) // товар, для которого печатаем этикетки
   // Отмеченные галочками — для ценников сразу на несколько товаров (1.7.8)
@@ -130,16 +136,12 @@ export default function Products() {
 
   // Поиск — по названию или штрихкоду, в том числе сканером (и маркировкой DataMatrix)
   const z = useMemo(() => poiskZapros(q), [q])
-  // Модуль сырья выключен — вкладки не показываем, остаёмся на «Товары» (для продажи)
-  const scopeEff = rawOn ? scope : 'sale'
-  const filtered = products.filter((p) => {
-    // Сырьё («не для продажи») и обычные товары — на разных вкладках (1.8.7)
-    const okScope = scopeEff === 'all' || (scopeEff === 'raw' ? p.forSale === false : p.forSale !== false)
+  const filtered = svoi.filter((p) => {
     const okCat = cat === 'Все' || p.category === cat
     const okQ = tovarPodhodit(z, p.name, p.barcode)
-    return okScope && okCat && okQ
+    return okCat && okQ
   })
-  const pg = usePagination(filtered, 10, q + '|' + cat + '|' + scopeEff)
+  const pg = usePagination(filtered, 10, q + '|' + cat)
 
   async function save() {
     const f = edit
@@ -213,10 +215,10 @@ export default function Products() {
     })
   }
 
-  const totalValue = products.reduce((s, p) => s + stockValue(p), 0)
+  const totalValue = svoi.reduce((s, p) => s + stockValue(p), 0)
 
 
-  // Выгрузка и печать: ВСЕГДА весь склад, независимо от поиска и фильтров —
+  // Выгрузка и печать: ВСЕГДА весь раздел целиком, независимо от поиска и фильтров —
   // так решил владелец. Итоги — в подзаголовке листа
   const exCols = [
     { header: t('Наименование'), key: 'name', width: 44 },
@@ -230,7 +232,7 @@ export default function Products() {
   ]
   const exRows = useMemo(
     () =>
-      [...products]
+      [...svoi]
         .sort((a, b) => a.name.localeCompare(b.name, 'ru'))
         .map((p) => ({
           name: p.name + (p.dosage ? ` (${p.dosage})` : ''),
@@ -242,16 +244,16 @@ export default function Products() {
           ostatok: stockText(p),
           exp: p.expiryDate ? String(p.expiryDate).slice(0, 10) : '—',
         })),
-    [products],
+    [svoi],
   )
-  const exPodzag = `${t('Наименований')}: ${products.length} · ${t('Стоимость склада')}: ${money(products.reduce((s, p) => s + stockValue(p), 0))}`
+  const exPodzag = `${t('Наименований')}: ${svoi.length} · ${t('Стоимость склада')}: ${money(totalValue)}`
   const exportExcel = () =>
-    skachatXlsx({ fayl: t('Товары'), zagolovok: `${getUser()?.pharmacy?.name || ''} — ${t('Товары')}`, podzag: exPodzag, cols: exCols, rows: exRows })
+    skachatXlsx({ fayl: t(nazvanie), zagolovok: `${getUser()?.pharmacy?.name || ''} — ${t(nazvanie)}`, podzag: exPodzag, cols: exCols, rows: exRows })
 
   return (
     <Layout
-      title={t('Товары')}
-      note={`${products.length} ${t('наименований · склад на')} ${money(totalValue)}`}
+      title={t(nazvanie)}
+      note={`${svoi.length} ${t('наименований · склад на')} ${money(totalValue)}`}
       actions={<>
         <ExportPechat onExcel={exportExcel} />
         {can('products.labels') && sel.size > 0 && (
@@ -260,11 +262,16 @@ export default function Products() {
           </button>
         )}
         {/* Добавить товар (1.8.17): ведёт в «Приход товара → Новое поступление» с формой
-            нового товара — товар заводится приходом (с количеством и полной карточкой) */}
-        {can('products.create') && <button className="btn" data-tour="prod.add" onClick={() => nav('/arrivals?nov=1')}><span className="ic"><LuPlus size={16} /></span> {t('Добавить товар')}</button>}
+            нового товара — товар заводится приходом (с количеством и полной карточкой).
+            В «Сырье» (1.8.30) — в свою вкладку «Приход сырья», там товар сразу сырьё */}
+        {can('products.create') && (
+          <button className="btn" data-tour="prod.add" onClick={() => nav(raw ? '/arrivals?nov=1&syrio=1' : '/arrivals?nov=1')}>
+            <span className="ic"><LuPlus size={16} /></span> {t(raw ? 'Добавить сырьё' : 'Добавить товар')}
+          </button>
+        )}
       </>}
     >
-      <PrintSheet zagolovok={t('Товары')} podzag={exPodzag} cols={exCols} rows={exRows} />
+      <PrintSheet zagolovok={t(nazvanie)} podzag={exPodzag} cols={exCols} rows={exRows} />
       {/* Поиск и категории закреплены вверху: при прокрутке списка не уезжают (1.5.11) */}
       <StickyBar className="prod-stick">
         <div className="toolbar">
@@ -274,26 +281,8 @@ export default function Products() {
             <KameraKnopka onCode={setQ} testid="kamera-tovary" />
           </div>
         </div>
-        {/* Сырьё — отдельной вкладкой (1.8.7): по умолчанию «Товары» (сырьё скрыто),
-            «Сырьё» — только «не для продажи», «Все» — вместе. Модуль «Сырьё и состав»
-            выключен (1.8.11) — вкладок нет вовсе */}
-        {rawOn && (
-        <div className="prod-scope" role="tablist" style={{ display: 'flex', gap: 6, marginBottom: 8 }}>
-          {[['sale', t('Товары')], ['raw', t('Сырьё')], ['all', t('Все')]].map(([v, label]) => (
-            <button
-              key={v}
-              type="button"
-              role="tab"
-              aria-selected={scope === v}
-              className={'chip ' + (scope === v ? 'active' : '')}
-              data-testid={'prod-scope-' + v}
-              onClick={() => setScope(v)}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
-        )}
+        {/* Полоса вкладок «Товары · Сырьё · Все» убрана в 1.8.30: сырьё переехало в свой
+            раздел меню (просьба владельца). Отбор теперь задаёт сам раздел, не вкладка */}
         {/* Категорий бывает много: на телефоне — два ряда и «Ещё» (ChipsMore), в прилипшей
             полосе — один ряд и «Ещё» справа (m-tovary.css) */}
         <ChipsMore key={chipsKey} className="prod-chips" data-tour="prod.chips">
@@ -346,7 +335,9 @@ export default function Products() {
                     <td className="cell-main">
                       <span className="prod-name-cell">
                         {p.image && <img className="foto-mini" src={p.image} alt="" onClick={() => setFoto(p)} />}
-                        <span><b>{p.name}</b>{p.dosage ? <div className="tag-cat">{p.dosage}</div> : null}{p.forSale === false ? <div className="tag-cat">{t('сырьё — не для продажи')}</div> : null}</span>
+                        {/* Пометку «сырьё — не для продажи» убрали в 1.8.30: в разделе
+                            «Сырьё» ею помечена каждая строка, а в «Товарах» сырья нет */}
+                        <span><b>{p.name}</b>{p.dosage ? <div className="tag-cat">{p.dosage}</div> : null}</span>
                       </span>
                     </td>
                     <td className="tag-cat" data-label={t('Штрихкод')}>{p.barcode}</td>

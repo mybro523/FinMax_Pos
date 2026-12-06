@@ -5,6 +5,7 @@ import {
   LuClipboardList, LuReceipt, LuTrendingUp, LuSettings, LuClock, LuTag, LuCalculator,
   LuUsers, LuCalendarClock, LuUndo2, LuTrash2, LuClipboardCheck, LuTriangleAlert,
   LuGraduationCap, LuHandCoins, LuTruck, LuShieldCheck, LuChartColumn, LuScale, LuCoins, LuInfo, LuWarehouse,
+  LuWheat,
 } from 'react-icons/lu'
 import { useAuth, leavePharmacy } from '../db/auth'
 import { can, kassaFirst } from '../lib/permissions'
@@ -38,6 +39,9 @@ export const NAV = [
   { to: '/sales-report', label: 'Отчёт продажи', Icon: LuChartColumn, perm: 'reports.view' },
   { to: '/arrivals', label: 'Приход товара', Icon: LuPackagePlus, perm: 'arrivals.view' },
   { to: '/products', label: 'Товары', Icon: LuPill, perm: 'products.view' },
+  // Сырьё (1.8.30) — свой раздел рядом с «Товарами»: тот же экран, отбор «не для продажи».
+  // Живёт под модулем «Сырьё и состав» (lib/moduli.js): выключен — плитки и адреса нет
+  { to: '/syrio', label: 'Сырьё', Icon: LuWheat, perm: 'products.view', noPic: true },
   { to: '/sklad', label: 'Склад', Icon: LuWarehouse, perm: 'sklad.view', noPic: true },
   { to: '/returns', label: 'Возврат товара', Icon: LuUndo2, perm: 'returns.view' },
   { to: '/writeoffs', label: 'Списание', Icon: LuTrash2, perm: 'writeoffs.view' },

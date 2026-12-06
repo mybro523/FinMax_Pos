@@ -1,6 +1,9 @@
 import { useSyncExternalStore } from 'react'
 import { getUser } from '../../db/auth'
 import { rateNum, tjsToUsd, usdToTjs } from '../../lib/prihod'
+import { blankPay, smenaRejima } from '../../lib/prihodDraft'
+
+export { stashLines } from '../../lib/prihodDraft'
 
 // ── Приход, начатый, но ещё не оформленный ──
 // Новый приход — вкладка экрана, а не всплывающее окно. Раньше окно закрывалось от
@@ -63,8 +66,6 @@ export const blankForm = () => ({
   novAnalogs: [],
 })
 
-const blankPay = (sourceId = '') => ({ method: '', paid: '', fromCash: false, sourceId })
-
 // ── Возврат поставщику, начатый, но не оформленный ──
 // Строки (lib/prihod.js: retLineFromProduct), форма добавления, как поставщик вернул
 // деньги (debt · cash · own · card) и причина
@@ -75,7 +76,7 @@ const blank = (owner = '') => ({
   owner,
   supplierId: '',
   period: null, // период сверху; пусто — текущий месяц
-  tab: 'journal', // journal · new · balance · reports
+  tab: 'journal', // journal · new · newRaw · balance · reports
   sub: 'add', // add · sel · finish — вкладка под таблицей
   lines: [],
   checked: [], // отмеченные галочкой строки
@@ -94,7 +95,17 @@ const blank = (owner = '') => ({
   rate: '', // курс доллара к сомони, например 9.20
   // Слева выбран «Свой склад»: экран прихода — перенос со склада в магазин
   svoySklad: false,
+  // Какая накладная сейчас в работе: 'tovar' или 'syrio' (1.8.30)
+  rejim: 'tovar',
+  // Отложенная накладная — та, что не в работе. null — её ещё не начинали
+  stash: null,
 })
+
+// Переключили вкладку «Новое поступление» ⇄ «Приход сырья» — накладные меняются
+// местами (lib/prihodDraft.js: там же и список полей накладной)
+export function setRejim(rejim) {
+  setPrihod((s) => smenaRejima(s, rejim, blankForm()))
+}
 
 let state = blank()
 const subs = new Set()
