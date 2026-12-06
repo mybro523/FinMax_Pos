@@ -1888,8 +1888,10 @@ input.pn-count { width: 84px; text-align: right; }
 @supports (height: 100dvh) { .app-hub .main { height: calc(var(--vh, 1dvh) * 100); } }
 .app-hub .topbar { flex: 0 0 auto; }
 /* 1.8.0: 24 раздела + касса на две клетки = 5 × 5. 1.8.1: у магазина без части модулей
-   рядов меньше (--hub-rows ставит Home.jsx) — плитки крупнее, пустых рядов нет */
-.hub-grid { display: grid; gap: 12px; grid-template-columns: repeat(5, minmax(0, 1fr)); grid-template-rows: repeat(var(--hub-rows, 5), minmax(0, 1fr)); }
+   рядов меньше (--hub-rows ставит Home.jsx) — плитки крупнее, пустых рядов нет.
+   1.8.31: число колонок тоже считает Home.jsx (--hub-cols) — разделов стало больше, и
+   пятью колонками меню выросло бы в шестой ряд; шесть колонок держат его в пяти */
+.hub-grid { display: grid; gap: 12px; grid-template-columns: repeat(var(--hub-cols, 5), minmax(0, 1fr)); grid-template-rows: repeat(var(--hub-rows, 5), minmax(0, 1fr)); }
 .hub-tile {
   --hub-pt: 14px; --hub-px: 12px; --hub-pb: 12px;
   position: relative; display: flex; flex-direction: column; align-items: flex-start; overflow: hidden;

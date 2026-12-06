@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useSyncExternalStore } from 'react'
 import { Link } from 'react-router-dom'
 import { LuLogOut, LuMoon, LuSun, LuPower, LuLock, LuInfo, LuMaximize, LuMinimize } from 'react-icons/lu'
 import Layout, { NAV, allowedNav, navShown } from '../components/Layout'
@@ -69,26 +69,30 @@ function useHubFont(ref, key) {
 }
 
 // Телефон (до 600 px, как в index.css): сетка там в две колонки, и раскладку плиток по рядам
-// считает Home (см. phoneWide ниже)
+// считает Home (см. phoneWide ниже). Узкий экран (до 900 px, планшет стоя): шестая колонка
+// там не нужна — плитки стали бы слишком узкими, а по высоте места хватает
 const UZKO = '(max-width: 600px)'
-function useUzko() {
-  return useSyncExternalStore(
+const TESNO = '(max-width: 900px)'
+function useMedia(q) {
+  const podpiska = useCallback(
     (cb) => {
       if (typeof window.matchMedia !== 'function') return () => {}
-      const mq = window.matchMedia(UZKO)
+      const mq = window.matchMedia(q)
       mq.addEventListener('change', cb)
       return () => mq.removeEventListener('change', cb)
     },
-    () => typeof window.matchMedia === 'function' && window.matchMedia(UZKO).matches,
-    () => false,
+    [q],
   )
+  const seychas = useCallback(() => typeof window.matchMedia === 'function' && window.matchMedia(q).matches, [q])
+  return useSyncExternalStore(podpiska, seychas, () => false)
 }
 
 export default function Home() {
   const user = useAuth()
   const t = useT()
   const toast = useToast()
-  const uzko = useUzko()
+  const uzko = useMedia(UZKO)
+  const tesno = useMedia(TESNO)
   // Закрыть программу — с тем же вопросом, что и кнопка в полосе внизу
   const closeApp = useCloseApp()
   const theme = useTheme()
@@ -101,15 +105,23 @@ export default function Home() {
   const shown = NAV.filter((n) => navShown(user, n))
   const expiring = moduleOn(user, 'expiry') ? expiringProducts(products).length : 0
   const deferredN = moduleOn(user, 'deferred') ? deferred.length : 0
-  // Клеток: касса — две, остальные по одной; в ряду 5
+  // Клеток: касса — две, остальные по одной
   const cells = shown.reduce((s, n) => s + (n.main ? 2 : 1), 0)
-  const rows = Math.max(1, Math.ceil(cells / 5))
+  // ── Сколько плиток в ряду (1.8.31) ──
+  // Обычно 5 — так меню выглядит с самого начала. Но меню не должно расти в высоту: чем
+  // больше рядов, тем ниже плитки и мельче надписи, а на невысоком экране меню ещё и
+  // листается. Разделов стало больше (с 1.8.30 их 25, то есть 26 клеток), и пятью
+  // колонками вышло бы шесть рядов. Поэтому, когда рядов стало бы больше RYADOV,
+  // в ряд ставим шесть плиток: меню снова в пять рядов, а плитки выше
+  const RYADOV = 5
+  const cols = !tesno && Math.ceil(cells / 5) > RYADOV ? 6 : 5
+  const rows = Math.max(1, Math.ceil(cells / cols))
   // Последний неполный ряд (часть модулей выключена) растягивается на всю ширину — без
-  // пустых клеток в углу: 5 колонок делятся между плитками ряда, лишняя — последним.
+  // пустых клеток в углу: колонки ряда делятся между его плитками, лишняя — последним.
   // На телефоне (2 колонки) одинокая последняя плитка — во всю ширину
   const spans = (() => {
     const out = new Map()
-    const rem = cells % 5
+    const rem = cells % cols
     if (rem) {
       const last = []
       let left = rem
@@ -118,8 +130,8 @@ export default function Home() {
         last.unshift(shown[i])
       }
       if (left === 0 && !last.some((n) => n.main)) {
-        const base = Math.floor(5 / last.length)
-        const extra = 5 % last.length
+        const base = Math.floor(cols / last.length)
+        const extra = cols % last.length
         last.forEach((n, i) => out.set(n.to, base + (i >= last.length - extra ? 1 : 0)))
       }
     }
@@ -158,7 +170,7 @@ export default function Home() {
   const gridRef = useRef(null)
   // Размер надписей меню из «Настройки → Шрифт» (1.7.7) — пересчёт и при его смене
   const menuShrift = useShrift().menu
-  useHubFont(gridRef, shown.map((n) => t(n.label)).join('|') + '#' + deferredN + '#' + expiring + '#' + menuShrift + '#' + rows + '#' + uzko)
+  useHubFont(gridRef, shown.map((n) => t(n.label)).join('|') + '#' + deferredN + '#' + expiring + '#' + menuShrift + '#' + rows + '#' + cols + '#' + uzko)
 
   // Экран покупателя (программа для Windows): после входа, при входе в другой магазин и
   // при смене языка — название магазина и «Добро пожаловать». Корзину покажет касса
@@ -230,7 +242,7 @@ export default function Home() {
       }
     >
       <div className="hub" data-tour="sidebar">
-        <div className="hub-grid" ref={gridRef} style={{ '--hub-rows': rows }}>
+        <div className="hub-grid" ref={gridRef} style={{ '--hub-rows': rows, '--hub-cols': cols }}>
           {shown.map((n) => {
                 const ok = allowedNav(user, n)
                 const badge = n.badge && deferredN > 0 ? deferredN : n.expiryBadge && expiring > 0 ? expiring : 0
