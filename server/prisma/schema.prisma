@@ -51,9 +51,15 @@ model Product {
   inventoryItems InventoryItem[]
   stockEdits   StockEdit[]
   skladBatches SkladBatch[]
+  // Когда списывается сырьё по техкарте (1.8.33):
+  //   sale       — товар собирается в момент продажи: своего остатка нет, сырьё уходит с чеком
+  //   production — товар делают заранее, выпуском: у него свой остаток, сырьё ушло при выпуске
+  // Товары без техкарты поле не трогает
+  recipeMode   String        @default("sale")
   // Состав этого товара (из чего он собирается) и где он сам используется как ингредиент
   recipe       RecipeItem[]  @relation("ProductRecipe")
   usedIn       RecipeItem[]  @relation("Ingredient")
+  productions  Production[]  @relation("ProductionOut")
 }
 
 // ── Состав товара (рецепт), версия 1.8.5 ──
@@ -464,6 +470,7 @@ model User {
   cashMoves    CashMove[]
   stockEdits   StockEdit[]
   skladMoves   SkladMove[]
+  productions  Production[]
 }
 
 // ── Возврат товара ──
@@ -833,6 +840,34 @@ model SkladBatch {
 }
 
 // Документ движения склада: toShop — перенос в магазин, edit — правка остатка склада
+// ── Выпуск продукции (1.8.33) ──
+// Торт испекли, кирпич отлили: сырьё по техкарте списалось со склада (или из магазина),
+// а готовый товар встал на остаток магазина со своей себестоимостью — суммой сырья.
+// Один документ — один выпуск одного товара: так его видно в журнале и можно отменить.
+//
+// Выпускается только товар с техкаркой и признаком recipeMode = 'production': товар,
+// который собирается в момент продажи, выпускать нечем — у него нет своего остатка.
+model Production {
+  id        String    @id @default(cuid())
+  clientId  String?   @unique // id с кассы без связи — повтор не задваивает
+  date      DateTime  @default(now())
+  userId    String?
+  user      User?     @relation(fields: [userId], references: [id], onDelete: SetNull)
+  productId String?
+  product   Product?  @relation("ProductionOut", fields: [productId], references: [id], onDelete: SetNull)
+  name      String // снимок названия: товар могли переименовать или удалить
+  units     Int // сколько ШТУК выпущено (у дробного — тысячных)
+  src       String    @default("sklad") // откуда взяли сырьё: sklad | shop
+  cost      Decimal   @default(0) @db.Decimal(12, 2) // себестоимость всей партии
+  note      String    @default("")
+  expiryDate DateTime? // срок годности выпущенной партии
+  // Что списали: [{ productId, name, units, cost }] — cost за упаковку ингредиента
+  items     Json      @default("[]")
+
+  @@index([date])
+  @@index([productId])
+}
+
 model SkladMove {
   id       String   @id @default(cuid())
   clientId String?  @unique // id с кассы без связи — повтор не задваивает

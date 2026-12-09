@@ -2460,7 +2460,9 @@ html.has-foot .prh-side { max-height: calc(calc(var(--vh, 1vh) * 100) - 56px - v
   display: inline-flex; align-items: center; gap: 7px; border: 0; border-bottom: 3px solid transparent;
   background: transparent; color: var(--muted); font: inherit; font-weight: 600; white-space: nowrap; cursor: pointer; border-radius: 8px 8px 0 0;
 }
-.prh-tabs button { padding: 10px 16px; font-size: 14px; }
+/* Отступы по бокам — 13px, а не 16: с седьмой вкладкой («Выпуск», 1.8.33) ряд переставал
+   влезать на ноутбуке 1366 и 1280 и уезжал в прокрутку */
+.prh-tabs button { padding: 10px 13px; font-size: 14px; }
 .prh-tabs button:hover, .prh-subtabs button:hover { color: var(--text); background: var(--hover); }
 .prh-tabs button.active { color: var(--accent-dark); border-bottom-color: var(--accent); background: var(--card); }
 .prh-badge {
@@ -4525,6 +4527,32 @@ tr.inv-last > td:first-child { box-shadow: inset 3px 0 0 var(--gold); }
   .set-nav { scroll-margin-top: 10px; }
 }
 
+/* ═════════ Выпуск продукции (1.8.33) ═════════
+   Вкладка «Приход товара → Выпуск продукции»: короткая форма (что, сколько, откуда сырьё)
+   и под ней расчёт — что спишется и во что обойдётся. Поля в одну сетку, чтобы на
+   компьютере они стояли рядом, а на телефоне — столбиком */
+.vyp-hint, .vyp-pusto { font-size: 13.5px; color: var(--muted); line-height: 1.6; margin: 0 0 12px; }
+.vyp-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 0 14px; }
+.vyp-form .vyp-f { display: flex; flex-direction: column; gap: 6px; margin-bottom: 12px; }
+.vyp-form .vyp-f > label { font-size: 12.5px; color: var(--muted); font-weight: 600; }
+.vyp-form .vyp-f-note { grid-column: 1 / -1; }
+.vyp-src { display: flex; gap: 6px; }
+.vyp-src button {
+  display: inline-flex; align-items: center; gap: 6px; flex: 1 1 0; justify-content: center;
+  padding: 8px 10px; border: 1px solid var(--border); border-radius: 9px;
+  background: var(--card); color: inherit; font: inherit; font-size: 13px; cursor: pointer;
+}
+.vyp-src button:hover { background: var(--hover); }
+.vyp-src button.active { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); font-weight: 600; }
+.vyp-raschet { margin-top: 4px; border-top: 1px solid var(--border); padding-top: 10px; }
+.vyp-malo { color: var(--danger); font-weight: 600; }
+.vyp-itogi { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 8px; font-size: 12.5px; color: var(--muted); }
+.vyp-itogi b { color: var(--text); }
+.vyp-itogi .vyp-note { flex-basis: 100%; }
+.vyp-sostav > td { background: var(--hover); }
+.vyp-sostav-list { display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: 12.5px; color: var(--muted); padding: 2px 0; }
+.vyp-sostav-list b { color: var(--text); }
+
 /* ═════════ Техкарта товара (1.8.32) ═════════
    Из чего и сколько делается одна штука. Строки — одной сеткой, чтобы названия, числа и
    суммы стояли столбиками; окно выбора — панелью прямо под кнопкой «Добавить» (не модалка:
@@ -4564,6 +4592,19 @@ tr.inv-last > td:first-child { box-shadow: inset 3px 0 0 var(--gold); }
 .tk-new-form input { flex: 2 1 140px; min-width: 0; }
 .tk-new-form select { flex: 1 1 120px; min-width: 0; }
 .tk-panel-foot { border-top: 1px solid var(--border); padding: 8px; display: flex; justify-content: flex-end; }
+/* Когда списывается сырьё (1.8.33): два положения рядом — выбранное подсвечено рамкой.
+   Не «галочка», а два подписанных варианта: из одной галочки не видно, что будет с
+   остатком товара, а это главное различие */
+.tk-rezhim { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 10px; }
+.tk-rezhim button {
+  display: flex; flex-direction: column; gap: 2px; align-items: flex-start; text-align: left;
+  padding: 8px 10px; border: 1px solid var(--border); border-radius: 10px;
+  background: var(--card); color: inherit; font: inherit; cursor: pointer;
+}
+.tk-rezhim button:hover { background: var(--hover); }
+.tk-rezhim button.active { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+.tk-rezhim b { font-size: 13px; }
+.tk-rezhim span { font-size: 11.5px; color: var(--muted); line-height: 1.35; }
 .tk-itogi { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 8px; font-size: 12.5px; color: var(--muted); }
 .tk-itogi b { color: var(--text); }
 .tk-itogi .tk-minus { color: var(--danger); }
@@ -4572,6 +4613,8 @@ tr.inv-last > td:first-child { box-shadow: inset 3px 0 0 var(--gold); }
   /* Телефон: сумма строки уходит под название — пять столбиков в 320 px не помещаются */
   .tk-row { grid-template-columns: minmax(0, 1fr) 76px 30px 22px; }
   .tk-sum { display: none; }
+  /* Два положения режима рядом в 320 px не читаются — ставим друг под друга */
+  .tk-rezhim { grid-template-columns: 1fr; }
 }
 
 /* ── Телефон 320–450 px: Панель владельца сервиса (17.11.2026) ── */

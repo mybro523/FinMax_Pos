@@ -45,6 +45,10 @@ export const PERMISSION_GROUPS: PermissionGroup[] = [
       ['sklad.view', 'Склад: просмотр'],
       ['sklad.move', 'Склад: перенос в магазин и правка остатка'],
       ['expiry.view', 'Срок годности'],
+      // Выпуск продукции (1.8.33): сырьё по техкарте уходит, готовое встаёт на остаток
+      ['production.view', 'Производство: журнал выпусков'],
+      ['production.create', 'Производство: выпустить продукцию'],
+      ['production.delete', 'Производство: отменить выпуск'],
       ['writeoffs.view', 'Списание: журнал'],
       ['writeoffs.create', 'Списание: списать товар'],
       ['inventory.view', 'Инвентаризация: просмотр'],
@@ -197,6 +201,9 @@ export const OP_PERMISSIONS: Record<string, string[]> = {
   income: ['incomes.create'],
   'cash.move': ['shift.cash'],
   'supplier.return': ['arrivals.return'],
+  // Выпуск продукции (1.8.33): то же право, что на сайте
+  production: ['production.create'],
+  'production.delete': ['production.delete'],
   // Склад (1.8.0): перенос в магазин и правка остатка — как на сайте
   'sklad.toShop': ['sklad.move'],
   'sklad.edit': ['sklad.move'],

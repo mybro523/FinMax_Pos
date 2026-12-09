@@ -26,6 +26,15 @@ export function recipeMap(db) {
   }
   return map
 }
+// ── Состав для ПРОДАЖИ (1.8.33) ──
+// У товара, который делают выпуском (recipeMode = 'production'), свой остаток уже есть, а
+// сырьё списали при выпуске: продажа, возврат и удаление чека состава у него не видят —
+// иначе сырьё ушло бы дважды. Серверный близнец — loadSaleRecipes (server/common/recipe.ts)
+export const saleRecipeOf = (db, productId) => {
+  const row = q(db, 'SELECT recipeMode FROM products WHERE id = ?').get(productId)
+  return row?.recipeMode === 'production' ? [] : recipeOf(db, productId)
+}
+
 export const recipeOf = (db, productId) =>
   q(db, 'SELECT ingredientId, units FROM recipe WHERE productId = ? ORDER BY ord').all(productId).map((r) => ({ ingredientId: r.ingredientId, units: r.units }))
 
@@ -60,6 +69,8 @@ function productView(row, u, recipe) {
     // Сырьё/состав (1.8.5): forSale по умолчанию true (колонки может не быть у старой записи)
     forSale: row.forSale === undefined || row.forSale === null ? true : row.forSale !== 0,
     recipe: recipe || [],
+    // Когда списывается сырьё (1.8.33): при продаже или при выпуске
+    recipeMode: row.recipeMode === 'production' ? 'production' : 'sale',
     createdAt: row.createdAt,
   }
 }

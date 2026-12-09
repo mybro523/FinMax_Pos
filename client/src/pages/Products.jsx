@@ -24,7 +24,7 @@ import ExportPechat, { PrintSheet } from '../components/ExportPechat'
 import { skachatXlsx } from '../lib/excel'
 import { editPatch, stockAtOpen } from '../lib/productEdit'
 import { edinica, isVesovoy, stockUnits, stockValue } from '../lib/units'
-import { isComposite, compositeBuildable, recipeQtyText } from '../lib/recipe'
+import { isSaleComposite, madeAhead, compositeBuildable, recipeQtyText } from '../lib/recipe'
 
 // Печать этикеток нужна редко — грузим по требованию, чтобы не утяжелять страницу
 const LabelPrint = lazy(() => import('../components/LabelPrint'))
@@ -207,6 +207,8 @@ export default function Products({ raw = false }) {
       analogIds: Array.isArray(p.analogIds) ? p.analogIds : [],
       // Сырьё/состав (1.8.5): форма держит строки состава с числом в единице ингредиента
       forSale: p.forSale !== false,
+      // Когда списывается сырьё (1.8.33): в чеке или заранее, выпуском
+      recipeMode: p.recipeMode === 'production' ? 'production' : 'sale',
       recipe: (Array.isArray(p.recipe) ? p.recipe : []).map((r) => {
         const ing = products.find((x) => x.id === r.ingredientId)
         return { ingredientId: r.ingredientId, units: r.units, qty: recipeQtyText(ing, r.units) }
@@ -344,10 +346,15 @@ export default function Products({ raw = false }) {
                     <td data-label={t('Категория')}>{p.category}{p.type ? <div className="tag-cat">{t(p.type)}</div> : null}</td>
                     <td className="num" data-label={t('Продажа')}><b>{money(p.price)}</b></td>
                     <td className="num" data-label={t('Остаток')}>
-                      {isComposite(p) ? (
+                      {/* Собирается в чеке — остатка нет, показываем «собрать N». Делается
+                          заранее выпуском (1.8.33) — остаток обычный, как у купленного */}
+                      {isSaleComposite(p) ? (
                         <span className="badge ok" title={t('Собирается из состава — списывается сырьё')}>{t('собрать')} {compositeBuildable(p, byId)}</span>
                       ) : (
-                        <span className={'badge ' + (p.stock <= p.minStock ? 'low' : 'ok')}>{stockText(p, t)}</span>
+                        <>
+                          <span className={'badge ' + (p.stock <= p.minStock ? 'low' : 'ok')}>{stockText(p, t)}</span>
+                          {madeAhead(p) && <div className="tag-cat" title={t('Делается заранее — сырьё списывается при выпуске')}>{t('выпуск')}</div>}
+                        </>
                       )}
                     </td>
                     {/* Без срока — на телефоне строки «Годен до —» нет: карточка короче */}

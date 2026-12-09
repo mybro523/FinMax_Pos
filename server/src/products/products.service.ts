@@ -22,7 +22,7 @@ export const PRODUCT_INCLUDE = { recipe: { orderBy: { ord: 'asc' as const }, sel
 // Поля карточки, у которых сервер помнит время последней правки (common/stamps.ts):
 // по ним решается, чья правка новее, когда карточку поправили и на кассе без связи, и
 // на сайте. Остаток и срок годности сюда не входят — они живут партиями
-export const PRODUCT_CARD_FIELDS = ['name', 'barcode', 'category', 'type', 'cost', 'price', 'piecePrice', 'minStock', 'unit', 'unitsPerPack', 'dosage', 'analogIds', 'image', 'forSale'] as const
+export const PRODUCT_CARD_FIELDS = ['name', 'barcode', 'category', 'type', 'cost', 'price', 'piecePrice', 'minStock', 'unit', 'unitsPerPack', 'dosage', 'analogIds', 'image', 'forSale', 'recipeMode'] as const
 
 export const BARCODE_TAKEN = 'Товар с таким штрихкодом уже существует'
 

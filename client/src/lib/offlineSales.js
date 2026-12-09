@@ -21,7 +21,7 @@ import { useSyncExternalStore } from 'react'
 import { api } from '../db/api.js'
 import { bridge } from './desktop.js'
 import { lineGross, stockUnits, splitUnits } from './units.js'
-import { isComposite } from './recipe.js'
+import { isSaleComposite } from './recipe.js'
 
 const OFF = !!bridge
 // Ключ очереди и ключ кэша — по коду магазина: на одном компьютере бывают разные
@@ -220,7 +220,7 @@ function effects(items, products) {
     for (const it of s.items) {
       const sold = unitsOf(it)
       const p = byId ? byId.get(it.productId) : null
-      if (p && isComposite(p)) {
+      if (p && isSaleComposite(p)) {
         for (const line of p.recipe) {
           const per = Math.max(0, Math.trunc(Number(line.units) || 0))
           if (per > 0) add(line.ingredientId, per * sold)

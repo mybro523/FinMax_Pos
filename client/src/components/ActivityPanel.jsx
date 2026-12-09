@@ -32,6 +32,9 @@ const UDALENIE = {
   supplierpayment: (id) => `/supplier-payments/${id}`,
   supplierreturn: (id) => `/supplier-returns/${id}`,
   inventory: (id) => `/inventory/${id}`,
+  // Выпуск продукции (1.8.33): готовое снимается с полки, сырьё возвращается туда,
+  // откуда его брали. Выпущенное уже продали — сервер откажет, и это будет видно
+  production: (id) => `/production/${id}`,
 }
 
 // Разделы для отбора — теми же словами, что в журнале
@@ -48,6 +51,7 @@ const RAZDELY = [
   ['writeoff', 'Списания'],
   ['inventory', 'Пересчёты остатков'],
   ['sklad', 'Склад'],
+  ['production', 'Выпуск продукции'],
   ['shift', 'Смены кассы'],
   ['product', 'Товары'],
   ['supplier', 'Поставщики'],

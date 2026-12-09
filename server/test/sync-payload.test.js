@@ -363,7 +363,8 @@ test('список операций закрыт, а списание и рас�
     'customer.create', 'debt.pay', 'deferred.add', 'deferred.remove', 'expense', 'expense.delete', 'expense.update', 'expenseCategory.create',
     'expenseCategory.delete', 'income', 'income.delete', 'income.update', 'incomeCategory.create', 'incomeCategory.delete',
     'inventory.apply', 'inventory.count', 'inventory.create', 'inventory.delete', 'payService.create',
-    'payService.delete', 'product.create', 'product.delete', 'product.update', 'productType.create', 'productType.delete', 'productType.update',
+    'payService.delete', 'product.create', 'product.delete', 'product.update',
+    'productType.create', 'productType.delete', 'productType.update', 'production', 'production.delete',
     'return', 'role.create', 'role.delete', 'role.update', 'sale', 'shift.close', 'shift.open', 'sklad.edit', 'sklad.toShop', 'supplier.create', 'supplier.delete', 'supplier.pay',
     'supplier.return', 'supplier.update', 'supplierPayment.delete', 'supplierReturn.delete', 'user.create', 'user.delete', 'user.update', 'writeoff',
   ])

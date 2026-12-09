@@ -44,6 +44,9 @@ export const OP_TYPES = [
   'supplier.return',
   // ── Склад (1.8.0) ──
   'sklad.toShop',
+  // ── Выпуск продукции без связи (1.8.33) ──
+  'production',
+  'production.delete',
   'sklad.edit',
   // ── Справочники и правки документов без связи (версия 1.4.14) ──
   'product.create',
@@ -342,6 +345,26 @@ export function parseSkladToShop(p: any, now?: number) {
     note: text(m.note, 500),
     items,
   }
+}
+
+// ── Выпуск продукции (1.8.33) ──
+// Касса присылает ЗАДАНИЕ (что и сколько выпустить), а не готовые строки списания:
+// по каким партиям сырья это разойдётся и почём, сервер решает сам — как у списания
+export function parseProduction(p: any, now?: number) {
+  const m = obj(p, 'выпуск продукции')
+  return {
+    id: id(m.id ?? m.clientId, 'выпуск продукции'),
+    date: m.date === undefined || m.date === null || m.date === '' ? undefined : when(m.date, 'выпуск продукции', now),
+    productId: id(m.productId, 'товар'),
+    units: int(m.units, 'сколько выпустить', 1, MAX_UNITS),
+    src: m.src === 'shop' ? 'shop' : 'sklad',
+    expiryDate: dateOrNull(m.expiryDate, 'срок годности'),
+    note: text(m.note, 500),
+  }
+}
+
+export function parseProductionDelete(p: any) {
+  return { id: id(obj(p, 'отмена выпуска').id, 'выпуск продукции') }
 }
 
 export function parseSkladEdit(p: any, now?: number) {

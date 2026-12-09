@@ -24,6 +24,7 @@ import { SyncModule } from './sync/sync.module'
 import { ExpensesModule } from './expenses/expenses.module'
 import { IncomesModule } from './incomes/incomes.module'
 import { SkladModule } from './sklad/sklad.module'
+import { ProductionModule } from './production/production.module'
 import { SupplierReturnsModule } from './supplier-returns/supplier-returns.module'
 import { SuppliersModule } from './suppliers/suppliers.module'
 import { PayServicesModule } from './payservices/pay-services.module'
@@ -65,6 +66,7 @@ import { AppController } from './app.controller'
     ExpensesModule,
     IncomesModule,
     SkladModule,
+    ProductionModule,
     SupplierReturnsModule,
     SuppliersModule,
     PayServicesModule,

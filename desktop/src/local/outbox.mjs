@@ -31,6 +31,8 @@ export const DOC_EDIT_OPS = new Set([
   'inventory.count', 'inventory.apply', 'inventory.delete',
   // Удаление чека и возврата из истории активности (1.8.26): тоже правки документа
   'sale.delete', 'return.delete',
+  // Отмена выпуска продукции (1.8.33)
+  'production.delete',
 ])
 // Какую запись завела операция «завести» — по ней видно, не принял ли сервер её как уже
 // существующую (такую же завели на сайте): тогда своя строка не нужна
@@ -133,6 +135,9 @@ export function docsOf(op) {
     case 'sklad.toShop':
     case 'sklad.edit':
       return [['skladmove', p.id]]
+    // Выпуск продукции (1.8.33)
+    case 'production':
+      return [['production', p.id]]
     default:
       // Правка или удаление документа: он назван в самой операции
       return DOC_EDIT_OPS.has(op.type) && p.ref?.kind && p.ref?.id ? [[p.ref.kind, p.ref.id]] : []
@@ -605,6 +610,9 @@ const TOUCHES = {
   // Склад (1.8.0): перенос в магазин двигает и полку
   'sklad.toShop': ['skladBatches', 'skladMoves', 'products'],
   'sklad.edit': ['skladBatches', 'skladMoves'],
+  // Выпуск продукции (1.8.33): сырьё уходит со склада (или с полки), готовое встаёт на полку
+  production: ['productions', 'products', 'skladBatches'],
+  'production.delete': ['productions', 'products', 'skladBatches'],
   // Инвентаризация: применение двигает склад, недостачу оформит списанием сервер
   'inventory.create': ['inventories'],
   'inventory.count': ['inventories'],

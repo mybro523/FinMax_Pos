@@ -11,7 +11,7 @@
 // фискализация — продажа не записывается вовсе (решение владельца «нет чека — нет
 // продажи»). Без фискального модуля оба шага идут подряд, как и прежде — checkout.
 import { hasPerm } from '../accounts.mjs'
-import { customerRow, customerView, debtMove, recipeOf } from '../catalog.mjs'
+import { customerRow, customerView, debtMove, saleRecipeOf } from '../catalog.mjs'
 import { bodyOf, checker, packOk, sumOk, unitsOk } from '../check.mjs'
 import { bad, forbidden, inTx, newId, notFound } from '../db.mjs'
 import { docByClientId, enqueue, myOpenShift, putDoc } from '../docs.mjs'
@@ -88,7 +88,7 @@ export function planSale(ctx, raw) {
   // товары-ингредиенты — их закупочная цена нужна для себестоимости чека
   const recipes = new Map()
   for (const pid of new Set(lines.map((l) => l.productId))) {
-    const r = recipeOf(db, pid)
+    const r = saleRecipeOf(db, pid)
     if (r.length) recipes.set(pid, r)
   }
   for (const r of recipes.values()) {

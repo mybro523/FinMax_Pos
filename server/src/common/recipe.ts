@@ -52,6 +52,21 @@ export async function saveRecipe(tx: Tx, productId: string, recipe: RecipeLine[]
   })
 }
 
+// ── Состав для ПРОДАЖИ (1.8.33) ──
+// Товар с техкаркой бывает двух видов. 'sale' — собирается в момент чека: своего остатка
+// нет, продажа списывает ингредиенты (как было с 1.8.5). 'production' — его делают
+// заранее, выпуском: сырьё ушло тогда, а на полке лежит готовый товар со своим остатком,
+// и продавать его надо как обычный. Поэтому продажа, возврат и удаление чека спрашивают
+// состав именно этой функцией: у выпускаемого товара она состава НЕ вернёт, иначе сырьё
+// списалось бы дважды — и при выпуске, и в чеке.
+export async function loadSaleRecipes(tx: Tx, productIds: string[]) {
+  const map = await loadRecipes(tx, productIds)
+  if (!map.size) return map
+  const rows = await tx.product.findMany({ where: { id: { in: [...map.keys()] } }, select: { id: true, recipeMode: true } })
+  for (const r of rows) if (r.recipeMode === 'production') map.delete(r.id)
+  return map
+}
+
 // Состав нескольких товаров сразу: productId -> [{ ingredientId, units }]
 export async function loadRecipes(tx: Tx, productIds: string[]): Promise<Map<string, { ingredientId: string; units: number }[]>> {
   const map = new Map<string, { ingredientId: string; units: number }[]>()

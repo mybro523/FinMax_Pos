@@ -10,7 +10,7 @@ import { db, setCollection, refresh, uid, beginMutate, endMutate, realId } from 
 import { normalizeScan, canonBarcode } from '../lib/scan.js'
 import { serverNow } from '../lib/time.js'
 import { uppOf, unitCost, sellableUnits, expiredUnits, stockUnits, splitUnits, lineGross, ownPiecePrice, isVesovoy, kgText, edinica, isDivisible, KG } from '../lib/units.js'
-import { isComposite } from '../lib/recipe.js'
+import { isSaleComposite } from '../lib/recipe.js'
 import { buildOfflineSale, enqueueSale, isNetworkFailure, markOffline, offlineEnabled, offlineNow, saleView } from '../lib/offlineSales.js'
 
 // Короткие перебои связи (Wi-Fi моргнул) не должны беспокоить кассира: тихо пробуем ещё раз.
@@ -79,7 +79,7 @@ export function checkout({ items, payment, payVia, customer }) {
     if (!p) throw new Error('Товар не найден: ' + it.name)
     const units = (Number(it.qty) || 0) * uppOf(it) + (Number(it.pieces) || 0)
     if (units <= 0) throw new Error(`Укажите количество: ${it.name}`)
-    if (isComposite(p)) {
+    if (isSaleComposite(p)) {
       for (const line of p.recipe) {
         const per = Math.max(0, Math.trunc(Number(line.units) || 0))
         if (per > 0) needByProduct[line.ingredientId] = (needByProduct[line.ingredientId] || 0) + per * units
@@ -670,6 +670,48 @@ export function returnGoods({ saleId, refund, refundVia, customerId, lines, tota
     .finally(() => endMutate(['products', 'returns', 'customers']))
 
   return { ret: temp, synced }
+}
+
+// ── Выпуск продукции (1.8.33) ──
+// Сырьё по техкарте списывается, готовое встаёт на остаток магазина. Ответа сервера
+// ждём: себестоимость считается по снятым партиям сырья, которых здесь нет — показать
+// её «оптимистично» было бы угадыванием. Ключ повтора (clientId) — короткий обрыв связи
+// переигрывается без второго выпуска: иначе торты испеклись бы дважды
+export async function createProduction({ productId, units, src, expiryDate, note }) {
+  const n = Math.max(0, Math.round(Number(units) || 0))
+  if (!productId) throw new Error('Выберите, что выпускаем')
+  if (!n) throw new Error('Укажите, сколько выпустить')
+  const body = {
+    clientId: 'prod_' + uid() + uid(),
+    productId: realId(productId),
+    units: n,
+    src: src === 'shop' ? 'shop' : 'sklad',
+    ...(expiryDate ? { expiryDate } : {}),
+    ...(note ? { note: String(note).trim() } : {}),
+  }
+  const keys = ['products', 'productions', 'skladBatches']
+  beginMutate(keys)
+  try {
+    const doc = await postWithRetry('/production', body)
+    if (doc?.id) setCollection('productions', [doc, ...db.get('productions').filter((x) => x.id !== doc.id)])
+    return doc
+  } finally {
+    endMutate(keys)
+    refresh(...keys)
+  }
+}
+
+// Отмена выпуска: готовое снимается с остатка, сырьё возвращается туда, откуда его брали
+export async function deleteProduction(id) {
+  const keys = ['products', 'productions', 'skladBatches']
+  beginMutate(keys)
+  try {
+    await api.del('/production/' + realId(id))
+    setCollection('productions', db.get('productions').filter((x) => x.id !== id))
+  } finally {
+    endMutate(keys)
+    refresh(...keys)
+  }
 }
 
 // ── Списание — мгновенно ──

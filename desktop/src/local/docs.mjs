@@ -6,7 +6,7 @@
 // ключ повтора. Остальное читается из самого документа.
 import { q } from './db.mjs'
 
-export const KINDS = ['sale', 'return', 'arrival', 'writeoff', 'payment', 'shift', 'expense', 'cashmove', 'supplierpayment', 'income', 'supplierreturn', 'inventory', 'skladmove']
+export const KINDS = ['sale', 'return', 'arrival', 'writeoff', 'payment', 'shift', 'expense', 'cashmove', 'supplierpayment', 'income', 'supplierreturn', 'inventory', 'skladmove', 'production']
 
 // За какой срок касса держит журналы у себя. Столько же по умолчанию отдаёт сервер
 // (server/src/*/…service.ts) и столько же держит в памяти окно (client/src/db/store.js).
@@ -17,10 +17,16 @@ export const WINDOW_DAYS = {
   inventory: 180,
   // Движения склада (1.8.0): перенос в магазин и правка остатка склада
   skladmove: 180,
+  // Выпуск продукции (1.8.33)
+  production: 180,
 }
 
 // Какое поле документа считается его датой
 const dateOf = (kind, body) => (kind === 'payment' ? body.createdAt : kind === 'shift' ? body.openedAt : body.date)
+
+// У каких документов есть ключ повтора: по нему вторая попытка той же операции
+// (связь оборвалась после отправки) находит уже записанный документ и не делает второго
+const CLIENT_ID_KINDS = new Set(['sale', 'return', 'expense', 'cashmove', 'income', 'supplierpayment', 'skladmove', 'production'])
 
 export function putDoc(db, kind, body, { sync = 'synced', deviceId = null } = {}) {
   q(
@@ -33,10 +39,9 @@ export function putDoc(db, kind, body, { sync = 'synced', deviceId = null } = {}
     dateOf(kind, body),
     kind === 'shift' ? null : body.shiftId ?? null,
     kind === 'return' ? body.saleId ?? null : null,
-    // Ключ повтора есть у чека, возврата, расхода, дохода, движения наличных и оплаты поставщику
-    kind === 'sale' || kind === 'return' || kind === 'expense' || kind === 'cashmove' || kind === 'income' || kind === 'supplierpayment' || kind === 'skladmove'
-      ? body.clientId ?? null
-      : null,
+    // Ключ повтора есть у чека, возврата, расхода, дохода, движения наличных, оплаты
+    // поставщику, движения склада и выпуска продукции (1.8.33)
+    CLIENT_ID_KINDS.has(kind) ? body.clientId ?? null : null,
     deviceId ?? body.deviceId ?? null,
     // У смены — когда закрыта; у применённого листа пересчёта — когда применён (по нему
     // пересборка остатка находит пересчёты, не разбирая тела всех листов, stock.mjs)

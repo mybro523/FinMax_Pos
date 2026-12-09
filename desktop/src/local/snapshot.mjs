@@ -28,6 +28,8 @@ export const DOC_KEYS = {
   inventories: 'inventory',
   // Движения склада (1.8.0): перенос в магазин и правка остатка склада
   skladMoves: 'skladmove',
+  // Выпуск продукции (1.8.33)
+  productions: 'production',
 }
 
 const rows = (v) => (Array.isArray(v) ? v : [])
@@ -91,13 +93,13 @@ function applyProducts(db, products, batches, full, now) {
   const upsertProduct = q(
     db,
     `INSERT INTO products
-       (id, ord, name, barcode, category, type, priceC, pieceC, minStock, unit, unitsPerPack, dosage, image, analogIds, forSale, createdAt, sCostC, costC, sExpiry, expiryDate)
-     VALUES (@id, @ord, @name, @barcode, @category, @type, @priceC, @pieceC, @minStock, @unit, @upp, @dosage, @image, @analogIds, @forSale, @createdAt, @costC, @costC, @expiry, @expiry)
+       (id, ord, name, barcode, category, type, priceC, pieceC, minStock, unit, unitsPerPack, dosage, image, analogIds, forSale, recipeMode, createdAt, sCostC, costC, sExpiry, expiryDate)
+     VALUES (@id, @ord, @name, @barcode, @category, @type, @priceC, @pieceC, @minStock, @unit, @upp, @dosage, @image, @analogIds, @forSale, @recipeMode, @createdAt, @costC, @costC, @expiry, @expiry)
      ON CONFLICT(id) DO UPDATE SET
        name = excluded.name, barcode = excluded.barcode, category = excluded.category, type = excluded.type, priceC = excluded.priceC, pieceC = excluded.pieceC,
        minStock = excluded.minStock, unit = excluded.unit, unitsPerPack = excluded.unitsPerPack, dosage = excluded.dosage,
        image = excluded.image,
-       analogIds = excluded.analogIds, forSale = excluded.forSale, createdAt = excluded.createdAt, sCostC = excluded.sCostC, costC = excluded.costC,
+       analogIds = excluded.analogIds, forSale = excluded.forSale, recipeMode = excluded.recipeMode, createdAt = excluded.createdAt, sCostC = excluded.sCostC, costC = excluded.costC,
        sExpiry = excluded.sExpiry, expiryDate = excluded.expiryDate`,
   )
   // Состав (1.8.5): заменяем состав каждого пришедшего товара целиком
@@ -126,6 +128,8 @@ function applyProducts(db, products, batches, full, now) {
       analogIds: JSON.stringify(Array.isArray(p.analogIds) ? p.analogIds : []),
       // Сырьё (1.8.5): сервер прежней версии поля не шлёт — товар для продажи
       forSale: p.forSale === false ? 0 : 1,
+      // Когда списывается сырьё (1.8.33): сервер прежней версии поля не шлёт — при продаже
+      recipeMode: p.recipeMode === 'production' ? 'production' : 'sale',
       createdAt: isoOrNull(p.createdAt) || new Date(now).toISOString(),
       costC: toCents(p.cost),
       expiry: isoOrNull(p.expiryDate),

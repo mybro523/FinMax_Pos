@@ -56,7 +56,7 @@ import { pechatTicket } from '../lib/pechat'
 import { getRekvizity } from '../lib/rekvizity'
 import { useCategories, categoryNames } from '../lib/categories'
 import NumberInput from '../components/NumberInput'
-import { isComposite, availUnitsOf, compositeCost } from '../lib/recipe'
+import { isSaleComposite, availUnitsOf, compositeCost } from '../lib/recipe'
 
 // ── Хелперы штучной продажи ──
 // Сама арифметика упаковок и штук живёт в lib/units — одна на всю программу.
@@ -495,7 +495,7 @@ export default function Pos() {
         return [
           ...c,
           {
-            productId: p.id, name: p.name, price: p.price, cost: isComposite(p) ? compositeCost(p, byId) : p.cost,
+            productId: p.id, name: p.name, price: p.price, cost: isSaleComposite(p) ? compositeCost(p, byId) : p.cost,
             // Своя цена за 1 кг у товара в мешке (1.5.12): отдельные килограммы — по ней
             piecePrice: p.piecePrice ?? null,
             unitsPerPack: uppOf(p), unit: p.unit, stock: p.stock, looseUnits: p.looseUnits,
@@ -528,7 +528,7 @@ export default function Pos() {
       const avail = availUnits(p)
       if (avail <= 0) {
         // Составной товар (1.8.5): закончилось не сам товар, а сырьё для его сборки
-        if (isComposite(p)) {
+        if (isSaleComposite(p)) {
           toast(`«${p.name}»: ${t('не хватает сырья для сборки')}`, 'err')
           return false
         }
@@ -575,7 +575,7 @@ export default function Pos() {
         return [
           ...c,
           {
-            productId: p.id, name: p.name, price: p.price, cost: isComposite(p) ? compositeCost(p, byId) : p.cost,
+            productId: p.id, name: p.name, price: p.price, cost: isSaleComposite(p) ? compositeCost(p, byId) : p.cost,
             // Своя цена штуки (1.5.11; у весового — за 1 кг): отдельные — по ней, упаковки —
             // по цене упаковки
             piecePrice: p.piecePrice ?? null,

@@ -35,6 +35,7 @@ const RAZDELY = [
   [/^\/incomes/, 'income', 'Доход', true],
   [/^\/shifts/, 'shift', 'Смена кассы', true],
   [/^\/sklad/, 'sklad', 'Склад', true],
+  [/^\/production/, 'production', 'Выпуск продукции', true],
   [/^\/products/, 'product', 'Товар', false],
   [/^\/suppliers\/import$/, 'supplier', 'Поставщики из Excel', false],
   [/^\/suppliers/, 'supplier', 'Поставщик', false],

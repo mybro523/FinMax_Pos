@@ -518,6 +518,15 @@ export const PHARMACY_SCHEMA = [
   CREATE INDEX activity_doc ON activity(docId);
   CREATE INDEX activity_section ON activity(section, at);
   `,
+  // ── Выпуск продукции (версия 1.8.33) ──
+  // recipeMode — когда у товара с техкаркой списывается сырьё: 'sale' — в момент продажи
+  // (как было с 1.8.5, своего остатка нет), 'production' — при выпуске (свой остаток есть,
+  // сырьё ушло раньше). Признак приходит с сервера (snapshot.mjs); отметки обмена
+  // сбрасываются — один раз касса получит товары заново, уже с ним
+  `
+  ALTER TABLE products ADD COLUMN recipeMode TEXT NOT NULL DEFAULT 'sale';
+  DELETE FROM meta WHERE key IN ('cursor', 'wcursor');
+  `,
 ]
 
 // ── Общая база программы ──

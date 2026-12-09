@@ -39,6 +39,7 @@ const RAZDELY: Razdel[] = [
   { test: /^\/incomes/, section: 'income', label: 'Доход', doc: true },
   { test: /^\/shifts/, section: 'shift', label: 'Смена кассы', doc: true },
   { test: /^\/sklad/, section: 'sklad', label: 'Склад', doc: true },
+  { test: /^\/production/, section: 'production', label: 'Выпуск продукции', doc: true },
   { test: /^\/products/, section: 'product', label: 'Товар', doc: false },
   { test: /^\/suppliers\/import$/, section: 'supplier', label: 'Поставщики из Excel', doc: false },
   { test: /^\/suppliers/, section: 'supplier', label: 'Поставщик', doc: false },

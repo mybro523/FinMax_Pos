@@ -49,6 +49,8 @@ const FIELDS = {
   image: { col: 'image', fromRow: (r) => r.image || '' },
   // Сырьё/полуфабрикат (1.8.5): да/нет — числом в базе, булевым в запросе
   forSale: { col: 'forSale', toDb: (v) => (v ? 1 : 0), fromRow: (r) => r.forSale !== 0 },
+  // Когда списывается сырьё по техкарте (1.8.33): при продаже или при выпуске
+  recipeMode: { col: 'recipeMode', fromRow: (r) => (r.recipeMode === 'production' ? 'production' : 'sale') },
 }
 function analogsOf(text) {
   try {
@@ -93,6 +95,8 @@ function readFields(raw) {
   }
   // Сырьё (1.8.5): не для продажи
   if (dto.forSale !== undefined) out.forSale = dto.forSale !== false
+  // Когда списывается сырьё (1.8.33): других значений не бывает
+  if (dto.recipeMode !== undefined) out.recipeMode = dto.recipeMode === 'production' ? 'production' : 'sale'
   // Состав (1.8.5): [{ ingredientId, units }] — чистые строки, без повторов и нулей
   let recipe
   if (dto.recipe !== undefined) {
@@ -180,6 +184,7 @@ export function createProduct(ctx, raw) {
       image: f.image ?? '',
       // Сырьё (1.8.5): по умолчанию товар для продажи
       forSale: f.forSale === false ? 0 : 1,
+      recipeMode: f.recipeMode === 'production' ? 'production' : 'sale',
       createdAt: at,
       sCostC: costC,
       costC,
@@ -214,6 +219,7 @@ export function createProduct(ctx, raw) {
           image: row.image,
           // Сырьё/состав (1.8.5): сервер заведёт товар с теми же сырьём и составом
           forSale: f.forSale !== false,
+          recipeMode: f.recipeMode === 'production' ? 'production' : 'sale',
           recipe: recipe ?? [],
           stock: Math.floor(units / upp),
           looseUnits: units % upp,

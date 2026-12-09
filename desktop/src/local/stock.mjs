@@ -437,8 +437,11 @@ export const SKLAD_KINDS = new Set(['sklad-in', 'sklad-out', 'sklad-ship', 'skla
 const liveSklad = (db, productId) => q(db, `SELECT * FROM sklad_batches WHERE productId = ? AND units > 0 ${FEFO}`).all(productId)
 
 // Сколько штук товара лежит на складе
-export const skladUnitsOf = (db, productId) =>
-  q(db, 'SELECT COALESCE(SUM(units), 0) AS u FROM sklad_batches WHERE productId = ? AND units > 0').get(productId).u
+// Сколько штук товара лежит на складе. skipExpired — только годное (выпуск продукции, 1.8.33)
+export const skladUnitsOf = (db, productId, { skipExpired = false, now } = {}) =>
+  skipExpired
+    ? q(db, 'SELECT COALESCE(SUM(units), 0) AS u FROM sklad_batches WHERE productId = ? AND units > 0 AND (expiryDate IS NULL OR expiryDate >= ?)').get(productId, expiryLimit(now)).u
+    : q(db, 'SELECT COALESCE(SUM(units), 0) AS u FROM sklad_batches WHERE productId = ? AND units > 0').get(productId).u
 
 // Номер партии склада, заведённой здесь: как у полки, из номера движения — со своей буквой
 export const skladBatchId = (db, seq, n = null) => 's' + localBatchId(db, seq, n)
@@ -446,9 +449,13 @@ export const skladBatchId = (db, seq, n = null) => 's' + localBatchId(db, seq, n
 // Отказ — слово в слово как у сервера (SKLAD-CONTRACT)
 export const skladShort = (name, have) => `На складе не хватает: ${name} (есть ${have} шт)`
 
-function takeSklad(db, product, units, { tolerant = false } = {}) {
+function takeSklad(db, product, units, { tolerant = false, skipExpired = false, now } = {}) {
   if (!(units > 0)) return { taken: [], short: 0 }
-  const live = liveSklad(db, product.id)
+  const all = liveSklad(db, product.id)
+  // skipExpired — для выпуска продукции (1.8.33): печь из просроченной муки нельзя.
+  // Перенос в магазин и правка остатка берут любые партии: просрочку со склада ими и убирают
+  // Срок считаем, только когда он нужен: остальные вызовы момента не передают
+  const live = skipExpired ? all.filter((b) => !(b.expiryDate && b.expiryDate < expiryLimit(now))) : all
   const have = live.reduce((s, b) => s + b.units, 0)
   if (have < units && !tolerant) throw bad(skladShort(product.name || 'товар', have))
   const taken = []
@@ -513,7 +520,7 @@ function applySkladMove(db, product, move, { tolerant = false, now } = {}) {
     })
     return { taken: [], short: 0, batchId }
   }
-  if (move.kind === 'sklad-out') return takeSklad(db, product, -move.units, { tolerant })
+  if (move.kind === 'sklad-out') return takeSklad(db, product, -move.units, { tolerant, skipExpired: !!move.skipExpired, now })
   if (move.kind === 'sklad-ship') {
     const r = takeSklad(db, product, -move.units, { tolerant })
     // Номер партии на полке выводится из номера движения и части: при проигрывании — тот же

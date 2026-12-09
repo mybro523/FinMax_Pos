@@ -6,6 +6,7 @@ import { TX } from '../common/tx'
 import { periodFilter, PeriodQuery, MAX_ROWS } from '../common/period'
 import { weightedPackCost } from '../common/cost'
 import { isDrob, KG } from '../common/piece'
+import { isExpired } from '../common/time'
 import { addUnits, byFefo, expiryFrom, lockProducts, uppOf } from '../common/stock'
 import { same, stamp } from '../common/stamps'
 import { SkladEditDto, SkladToShopDto } from './dto'
@@ -57,8 +58,18 @@ type Chunk = { units: number; cost: Prisma.Decimal; expiryDate: Date | null }
 // Снять штуки со склада по партиям. Партия, ставшая пустой, удаляется. tolerant — для
 // операций, которые уже случились (касса без связи перенесла товар руками): берём сколько
 // есть, нехватку возвращаем числом
-async function takeFromSklad(tx: Tx, p: { id: string; name: string; unit?: string | null; unitsPerPack?: number | null }, units: number, tolerant = false) {
-  const rows = await tx.skladBatch.findMany({ where: { productId: p.id } })
+export async function takeFromSklad(
+  tx: Tx,
+  p: { id: string; name: string; unit?: string | null; unitsPerPack?: number | null },
+  units: number,
+  opts: { tolerant?: boolean; skipExpired?: boolean } = {},
+) {
+  const tolerant = opts.tolerant === true
+  const all = await tx.skladBatch.findMany({ where: { productId: p.id } })
+  // skipExpired — для выпуска продукции (1.8.33): печь из просроченной муки нельзя.
+  // Перенос в магазин и правка остатка берут любые партии: просрочку со склада как
+  // раз ими и убирают
+  const rows = opts.skipExpired ? all.filter((r) => !isExpired(r.expiryDate)) : all
   const { parts, have } = planTake(rows, units)
   if (have < units && !tolerant) throw new BadRequestException(`На складе не хватает: ${p.name} (есть ${unitsText(have, p)})`)
   const taken: Chunk[] = []
@@ -126,7 +137,7 @@ export async function skladToShopIn(tx: Tx, input: ToShopInput, userId: string |
   let total = D(0)
   for (const [pid, units] of want) {
     const p = byId.get(pid)!
-    const { taken, short } = await takeFromSklad(tx, p, units, opts.tolerant)
+    const { taken, short } = await takeFromSklad(tx, p, units, { tolerant: opts.tolerant })
     const chunks = short > 0 ? [...taken, { units: short, cost: D(p.cost), expiryDate: null }] : taken
     const upp = uppOf(p)
     const addValue = chunks.reduce((s, c) => s.plus(D(c.cost).times(c.units).div(upp)), D(0))

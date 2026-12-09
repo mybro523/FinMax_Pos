@@ -157,7 +157,7 @@ export default function NewArrival({ products, suppliers, onSaved, raw = false, 
     const l = lineFromProduct(p, { disc })
     // Накладная в долларах: прежнюю закупочную (она в сомони) показываем в валюте по курсу
     const usd = vUsd && kurs > 0 ? String(tjsToUsd(l.base, st.rate)) : ''
-    setForm({ productId: p.id, code: p.barcode || '', q: p.name, qty: l.qty, pieces: '', base: l.base, usd, disc, price: l.price, price0: l.price0, piece: l.piece, piece0: l.piece0, mk: null, expiryDate: '', editKey: '', nov: false, pack: null, qtyTouched: false, packScale: null, recipe: [] })
+    setForm({ productId: p.id, code: p.barcode || '', q: p.name, qty: l.qty, pieces: '', base: l.base, usd, disc, price: l.price, price0: l.price0, piece: l.piece, piece0: l.piece0, mk: null, expiryDate: '', editKey: '', nov: false, pack: null, qtyTouched: false, packScale: null, recipe: [], recipeMode: 'sale' })
     beepOk()
     setFocusQty((n) => n + 1)
   }
@@ -399,6 +399,8 @@ export default function NewArrival({ products, suppliers, onSaved, raw = false, 
       analogIds: Array.isArray(form.novAnalogs) ? form.novAnalogs : [],
       // Состав: productPayload сам сделает товар составным и обнулит остаток
       recipe,
+      // Когда списывается сырьё (1.8.33): в чеке или заранее, выпуском продукции
+      recipeMode: form.recipeMode === 'production' ? 'production' : 'sale',
       // Сырьё — не для продажи (1.8.8): скрыт из кассы (только при включённом модуле)
       forSale: rawOn && (raw || form.novRaw) ? false : true,
     }
@@ -406,10 +408,17 @@ export default function NewArrival({ products, suppliers, onSaved, raw = false, 
     try {
       const created = await db.push('products', { ...productPayload(f), stock: 0, looseUnits: 0 })
       if (composite) {
-        // Составной товар остатка не ведёт — строкой в приход не ставим
+        // Товар с техкартой строкой в приход не ставим: собираемому в чеке остаток
+        // не нужен вовсе, а выпускаемый (1.8.33) получит его на вкладке «Выпуск продукции»
         setPrihod((x) => ({ form: { ...blankForm(), disc: x.discAll ? x.form.disc : '' } }))
         beepOk()
-        toast(`«${created.name}» ${tr('заведён как составной — остаток не ведётся, списывается сырьё')}`)
+        toast(
+          `«${created.name}» ${
+            f.recipeMode === 'production'
+              ? tr('заведён — теперь выпустите его на вкладке «Выпуск продукции»')
+              : tr('заведён как составной — остаток не ведётся, списывается сырьё')
+          }`,
+        )
         return focusScan()
       }
       const l = {
@@ -905,6 +914,8 @@ export default function NewArrival({ products, suppliers, onSaved, raw = false, 
                   selfId={null}
                   unit={novUnit}
                   price={form.price}
+                  mode={form.recipeMode}
+                  onMode={(m) => setForm({ recipeMode: m })}
                 />
               </div>
             )}

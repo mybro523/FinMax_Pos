@@ -31,7 +31,11 @@ const num = (v) => {
 // products — все товары: из них берутся ингредиенты и считается себестоимость. selfId —
 // id самого товара (себя в техкарту класть нельзя; у нового его ещё нет — null).
 // unit — единица товара (подпись «на 1 шт»), price — его цена продажи (прибыль в итогах).
-export default function RecipeEditor({ value, onChange, products, selfId = null, unit = 'шт', price = '' }) {
+//
+// mode (1.8.33) — когда списывается сырьё: 'sale' (по умолчанию) — в момент продажи, как
+// было; 'production' — заранее, документом «Выпуск продукции». Переключатель показывается,
+// только когда в техкарте есть строки и передан onMode: без него выбирать нечего.
+export default function RecipeEditor({ value, onChange, products, selfId = null, unit = 'шт', price = '', mode = 'sale', onMode = null }) {
   const t = useT()
   const can = useCan()
   const toast = useToast()
@@ -62,6 +66,8 @@ export default function RecipeEditor({ value, onChange, products, selfId = null,
   // строка в расчёт не идёт
   const zapolnennye = recipe.filter((r) => Number(r.units) > 0)
   const composite = zapolnennye.length > 0
+  // Делается заранее выпуском (1.8.33): у товара свой остаток, сырьё уходит при выпуске
+  const vypusk = mode === 'production'
   const tovarDlyaScheta = { recipe: zapolnennye.map((r) => ({ ingredientId: r.ingredientId, units: r.units })) }
   const sebes = composite ? compositeCost(tovarDlyaScheta, prodById) : 0
   const hvatit = composite ? compositeBuildable(tovarDlyaScheta, prodById) : 0
@@ -159,7 +165,9 @@ export default function RecipeEditor({ value, onChange, products, selfId = null,
     <div className="field tehkarta" data-tour="pf.recipe">
       <label>{t('Техкарта — из чего делается 1')} {t(unit)}</label>
       <div className="tag-cat" style={{ marginTop: -2, marginBottom: 8 }}>
-        {t('Сколько сырья уходит на одну штуку. При продаже оно спишется само.')}
+        {vypusk
+          ? t('Сколько сырья уходит на одну штуку. Оно спишется при выпуске продукции.')
+          : t('Сколько сырья уходит на одну штуку. При продаже оно спишется само.')}
       </div>
 
       {recipe.length > 0 ? (
@@ -291,6 +299,34 @@ export default function RecipeEditor({ value, onChange, products, selfId = null,
         )}
       </div>
 
+      {/* ── Когда списывается сырьё (1.8.33) ── */}
+      {recipe.length > 0 && onMode && (
+        <div className="tk-rezhim" role="radiogroup" aria-label={t('Когда списывается сырьё')} data-testid="tk-rezhim">
+          <button
+            type="button"
+            role="radio"
+            aria-checked={!vypusk}
+            className={vypusk ? '' : 'active'}
+            onClick={() => onMode('sale')}
+            data-testid="tk-rezhim-sale"
+          >
+            <b>{t('Собирается при продаже')}</b>
+            <span>{t('Своего остатка нет — сырьё спишется в чеке')}</span>
+          </button>
+          <button
+            type="button"
+            role="radio"
+            aria-checked={vypusk}
+            className={vypusk ? 'active' : ''}
+            onClick={() => onMode('production')}
+            data-testid="tk-rezhim-prod"
+          >
+            <b>{t('Делается заранее — выпуском')}</b>
+            <span>{t('Свой остаток есть — сырьё спишется при выпуске')}</span>
+          </button>
+        </div>
+      )}
+
       {composite && (
         <div className="tk-itogi" data-testid="tk-itogi">
           <span>{t('Себестоимость 1')} {t(unit)}: <b>{money(sebes)}</b></span>
@@ -300,8 +336,13 @@ export default function RecipeEditor({ value, onChange, products, selfId = null,
               {nacenka !== null && ` (${nacenka}%)`}
             </span>
           )}
-          <span>{t('Из остатков хватит на')} <b>{hvatit}</b> {t(unit)}</span>
-          <span className="tk-note">{t('остаток не ведётся — списывается сырьё')}</span>
+          {/* «Хватит на» считается по остаткам МАГАЗИНА — там, откуда берёт касса. У выпуска
+              сырьё обычно со склада, и это число ввело бы в заблуждение: его считает и
+              показывает сама форма «Выпуск продукции», с выбранным складом или магазином */}
+          {!vypusk && <span>{t('Из остатков хватит на')} <b>{hvatit}</b> {t(unit)}</span>}
+          <span className="tk-note">
+            {vypusk ? t('остаток свой — сырьё спишется при выпуске') : t('остаток не ведётся — списывается сырьё')}
+          </span>
         </div>
       )}
     </div>

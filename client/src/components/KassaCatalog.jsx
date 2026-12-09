@@ -1,7 +1,7 @@
 import { memo } from 'react'
 import { money } from '../db/store'
 import { isVesovoy, kgText, isDivisible, pricePerPiece, sellableUnits, stockUnits, expiredUnits, hasExpired, edinica, pieceLabel, unitsText } from '../lib/units'
-import { isComposite, compositeBuildable } from '../lib/recipe'
+import { isSaleComposite, compositeBuildable } from '../lib/recipe'
 import { useT } from '../lib/i18n'
 
 // ── Каталог кассы ──
@@ -38,8 +38,9 @@ function KassaCatalog({ rows, byId, total, hi, showHi, outside, loading, noProdu
       )}
       <div className="kc-list" role="listbox" aria-label={t('Каталог')}>
         {rows.map((p, n) => {
-          // Составной товар (1.8.5): доступно = сколько можно собрать из ингредиентов
-          const composite = isComposite(p)
+          // Составной товар (1.8.5): доступно = сколько можно собрать из ингредиентов.
+          // У сделанного заранее выпуском (1.8.33) остаток свой — считаем как у обычного
+          const composite = isSaleComposite(p)
           const sell = composite ? compositeBuildable(p, byId) : sellableUnits(p)
           const net = sell <= 0
           return (

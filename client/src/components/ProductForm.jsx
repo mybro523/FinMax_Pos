@@ -13,6 +13,7 @@ import { useCategories, categoryNames, categoryOptions } from '../lib/categories
 import { useProductTypes, typeNames, typeOptions, typeHasAnalogs } from '../lib/productTypes'
 import { generateEan13, isInternalBarcode } from '../lib/barcode'
 import { KG, gramsOfKg, isVesovoy, edinica, EDINICY, kgText } from '../lib/units'
+import { recipeModeFor } from '../lib/recipe'
 import { repackAsk, repackNeeded, r2, vesUpp } from '../lib/vesUpak'
 import { priceFromMarkup, markupOf } from '../lib/pricing'
 import { isDesktop } from '../lib/desktop'
@@ -63,8 +64,9 @@ export const emptyProduct = {
   // Сколько кг (л, м) в упаковке у дробного товара: мешок муки — 50 (1.5.12). Пусто — на вес
   vesUp: '',
   // Сырьё/состав (1.8.5). forSale: товар для продажи; recipe — строки состава
-  // { ingredientId, units, qty } (units — базовые единицы, qty — число в поле формы)
-  forSale: true, recipe: [],
+  // { ingredientId, units, qty } (units — базовые единицы, qty — число в поле формы).
+  // recipeMode (1.8.33) — когда списывается сырьё: 'sale' в чеке, 'production' выпуском
+  forSale: true, recipe: [], recipeMode: 'sale',
 }
 
 // Помощники мешка — в lib/vesUpak.js (проверяются без окна); карточка отдаёт их дальше
@@ -94,6 +96,8 @@ export function productPayload(f, { normalizeBarcode = (v) => v } = {}) {
     // Сырьё/состав (1.8.5): не для продажи и из чего собирается
     forSale: f.forSale !== false,
     recipe,
+    // Когда списывается сырьё (1.8.33)
+    recipeMode: recipeModeFor(recipe, f.recipeMode),
     // Окно знает упаковку дробного товара (1.5.12): правку мешка сервер примет. Прежние окна
     // этого не знали — их правка мешок у товара не снимает (server/products, oldWindowPack)
     drobPack: true,
@@ -530,7 +534,16 @@ export default function ProductForm({ value, onChange, autoFocus = 'barcode', ar
 
       {/* ── Состав: из какого сырья собирается товар (1.8.5); модуль «Сырьё и состав» (1.8.11) ── */}
       {!arrival && rawOn && (
-        <RecipeEditor value={value.recipe} onChange={(r) => set('recipe', r)} products={products} selfId={value.id} unit={u} price={value.price} />
+        <RecipeEditor
+          value={value.recipe}
+          onChange={(r) => set('recipe', r)}
+          products={products}
+          selfId={value.id}
+          unit={u}
+          price={value.price}
+          mode={value.recipeMode}
+          onMode={(m) => set('recipeMode', m)}
+        />
       )}
 
       {/* ── Сырьё: не для прямой продажи (1.8.5); модуль «Сырьё и состав» (1.8.11) ── */}

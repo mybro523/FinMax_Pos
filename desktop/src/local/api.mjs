@@ -24,6 +24,7 @@ import { createCustomer, payDebt } from './ops/customer.mjs'
 import { addDeferred, removeDeferred } from './ops/deferred.mjs'
 import { cashSources, createExpense, expenseCategoriesList } from './ops/expense.mjs'
 import { createIncome, incomeCategoriesList } from './ops/income.mjs'
+import { createProduction, deleteProduction } from './ops/production.mjs'
 import { skladEdit, skladList, skladToShop } from './ops/sklad.mjs'
 import { createCashMove } from './ops/cash.mjs'
 import { suppliersDebts, payServicesList, suppliersList } from './suppliers.mjs'
@@ -169,6 +170,7 @@ const ROUTES = [
   // здесь — откатываем сами; у магазина с сервером это делает он (там тот же откат по партиям)
   ['DELETE', /^\/sales\/([^/]+)$/, perm(['activity.view'], (ctx) => (ctx.standalone ? deleteSale(ctx, ctx.params[0]) : { __remote: true }))],
   ['DELETE', /^\/returns\/([^/]+)$/, perm(['activity.view'], (ctx) => (ctx.standalone ? deleteReturn(ctx, ctx.params[0]) : { __remote: true }))],
+  ['DELETE', /^\/production\/([^/]+)$/, modul(['proizvodstvo'], perm(['production.delete'], (ctx) => deleteProduction(ctx, ctx.params[0])))],
   ['GET', /^\/expenses$/, modul(['expenses', 'salesReport', 'opu'], perm(['expenses.view', 'reports.view'], journal('expense')))],
   ['GET', /^\/expenses\/cash-sources$/, perm(['expenses.create'], (ctx) => cashSources(ctx.db, ctx.deviceId))],
   ['GET', /^\/expense-categories$/, perm(['expenses.view', 'expenses.create', 'settings.expenseCategories'], (ctx) => expenseCategoriesList(ctx.db))],
@@ -179,6 +181,8 @@ const ROUTES = [
   // остаток склада); журнал движений — разделу склада
   ['GET', /^\/sklad$/, modul(['sklad'], perm(['sklad.view', 'sklad.move', 'dashboard.view', 'arrivals.view', 'arrivals.create'], (ctx) => skladList(ctx.db)))],
   ['GET', /^\/sklad\/moves$/, perm(['sklad.view', 'sklad.move'], journal('skladmove'))],
+  // Выпуск продукции (1.8.33): журнал, выпуск и отмена — как на сайте
+  ['GET', /^\/production$/, modul(['proizvodstvo'], perm(['production.view'], journal('production')))],
   // Поставщики нужны приходу — всем; долги в них видит только владелец
   ['GET', /^\/suppliers$/, (ctx) => suppliersList(ctx.db, hasPerm(ctx.user, 'suppliers.view'))],
   // Сводка «кому сколько должны» — с учётом своих непосланных приходов в долг
@@ -195,6 +199,7 @@ const ROUTES = [
   ['POST', /^\/writeoffs$/, perm(['writeoffs.create'], (ctx) => createWriteOff(ctx, ctx.body))],
   ['POST', /^\/expenses$/, perm(['expenses.create'], (ctx) => createExpense(ctx, ctx.body))],
   ['POST', /^\/incomes$/, perm(['incomes.create'], (ctx) => createIncome(ctx, ctx.body))],
+  ['POST', /^\/production$/, modul(['proizvodstvo'], perm(['production.create'], (ctx) => createProduction(ctx, ctx.body)))],
   ['POST', /^\/sklad\/to-shop$/, perm(['sklad.move'], (ctx) => skladToShop(ctx, ctx.body))],
   ['POST', /^\/sklad\/edit$/, perm(['sklad.move'], (ctx) => skladEdit(ctx, ctx.body))],
   ['POST', /^\/shifts\/open$/, perm(['shift.open'], (ctx) => openShift(ctx, ctx.body))],

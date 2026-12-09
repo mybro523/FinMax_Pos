@@ -4,7 +4,7 @@ import { PrismaService } from '../prisma/prisma.service'
 import { grossOf, ownPiece } from '../common/piece'
 import { D } from '../common/money'
 import { addUnits, consumeUnits, lockProducts } from '../common/stock'
-import { loadRecipes } from '../common/recipe'
+import { loadSaleRecipes } from '../common/recipe'
 import { TX } from '../common/tx'
 import { periodFilter, PeriodQuery, MAX_ROWS } from '../common/period'
 import { CheckoutDto } from './dto'
@@ -68,7 +68,7 @@ export class SalesService {
 
       // Состав (1.8.5): у составного товара своего остатка нет — при продаже списываются его
       // ингредиенты. Поэтому и ингредиенты нужно заблокировать и прочитать вместе с товарами
-      const recipes = await loadRecipes(tx, ids)
+      const recipes = await loadSaleRecipes(tx, ids)
       const ingredientIds = [...new Set([...recipes.values()].flat().map((r) => r.ingredientId))]
       const allIds = [...new Set([...ids, ...ingredientIds])]
 
@@ -232,7 +232,7 @@ export class SalesService {
         if (!costById.has(it.productId)) costById.set(it.productId, D(it.cost))
       }
 
-      const recipes = await loadRecipes(tx, [...unitsById.keys()])
+      const recipes = await loadSaleRecipes(tx, [...unitsById.keys()])
       const vernut = new Map<string, number>()
       for (const [pid, units] of unitsById) {
         const recipe = recipes.get(pid)

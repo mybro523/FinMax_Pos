@@ -16,6 +16,23 @@ const izPolya = (v) => Number(String(v ?? '').replace(',', '.')) || 0
 // Составной ли товар: есть непустой состав
 export const isComposite = (p) => Array.isArray(p?.recipe) && p.recipe.length > 0
 
+// ── Когда списывается сырьё (1.8.33) ──
+// Техкарта одна, а путей два. 'sale' — как с 1.8.5: товар собирается в момент продажи,
+// своего остатка у него нет, касса показывает «собрать N». 'production' — товар делают
+// заранее, документом «Выпуск продукции»: сырьё ушло при выпуске, а у товара обычный
+// остаток, как у купленного. Старые товары без признака — по-прежнему 'sale'
+export const madeAhead = (p) => p?.recipeMode === 'production'
+
+// Собирается в чеке: только у такого касса списывает сырьё вместо остатка. У сделанного
+// заранее сырьё уже списано выпуском — списать его второй раз было бы двойным расходом
+export const isSaleComposite = (p) => isComposite(p) && !madeAhead(p)
+
+// Режим, который карточка товара отправляет на сервер. Техкарту убрали, а переключатель
+// в форме остался на «выпуском» — товар не должен уйти выпускаемым: иначе он попал бы
+// в список «что выпускаем» без состава, и выпускать было бы нечего
+export const recipeModeFor = (recipe, mode) =>
+  (Array.isArray(recipe) ? recipe.length : 0) > 0 && mode === 'production' ? 'production' : 'sale'
+
 // Ингредиент по id — из списка товаров (Map или массив)
 export function ingredientOf(byId, id) {
   if (!byId) return null
@@ -70,7 +87,8 @@ export function compositeCost(p, byId) {
   return c
 }
 
-// Доступно к продаже: у составного — сколько можно собрать, у обычного — годный остаток
-export const availUnitsOf = (p, byId) => (isComposite(p) ? compositeBuildable(p, byId) : sellableUnits(p))
+// Доступно к продаже: у собираемого в чеке — сколько можно собрать, у остальных
+// (в том числе у сделанного заранее выпуском) — годный остаток
+export const availUnitsOf = (p, byId) => (isSaleComposite(p) ? compositeBuildable(p, byId) : sellableUnits(p))
 
 export { KG }

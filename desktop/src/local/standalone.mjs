@@ -30,7 +30,10 @@ export const isStandaloneDb = (db) => getMeta(db, 'standalone') === '1'
 export const ALL_PERMISSIONS = [
   'pos.sell', 'pos.discount', 'pos.debt', 'pos.defer', 'returns.view', 'returns.create', 'discounts.view', 'products.view',
   'products.create', 'products.edit', 'products.delete', 'products.history', 'products.labels', 'arrivals.view', 'arrivals.create',
-  'arrivals.edit', 'arrivals.debt', 'arrivals.return', 'sklad.view', 'sklad.move', 'expiry.view', 'writeoffs.view', 'writeoffs.create', 'inventory.view',
+  'arrivals.edit', 'arrivals.debt', 'arrivals.return', 'sklad.view', 'sklad.move', 'expiry.view',
+  // Выпуск продукции (1.8.33) — порядок тот же, что на сервере (сверяет проверка)
+  'production.view', 'production.create', 'production.delete',
+  'writeoffs.view', 'writeoffs.create', 'inventory.view',
   'inventory.count', 'inventory.apply', 'deferred.view', 'deferred.manage', 'orders.view', 'dashboard.view', 'shift.view',
   'shift.open', 'shift.cash', 'shift.others', 'shift.closeAny', 'debts.view', 'debts.pay', 'customers.create', 'customers.delete',
   'suppliers.view', 'suppliers.edit', 'suppliers.pay', 'suppliers.delete', 'expenses.view', 'expenses.create', 'expenses.edit',

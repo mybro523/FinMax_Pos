@@ -14,7 +14,7 @@
 // последнюю пачку, а владелец — сменить цену. Поэтому чек перед показом и перед
 // оплатой сверяется с базой (osvezhit) и говорит, что изменилось.
 import { uppOf, lineUnits, lineGross, fitLine, pricePerPiece, isVesovoy, edinica } from './units.js'
-import { isComposite, availUnitsOf, compositeCost } from './recipe.js'
+import { isSaleComposite, availUnitsOf, compositeCost } from './recipe.js'
 
 // Больше пяти одновременно отложенных чеков у прилавка не бывает, а без предела
 // вкладки молча копились бы неделями
@@ -182,7 +182,7 @@ export function osvezhit(cart, products, mapId = (id) => id) {
       price: p.price,
       piecePrice: p.piecePrice ?? null,
       // Составной товар (1.8.5): себестоимость — из состава
-      cost: isComposite(p) ? compositeCost(p, byId) : p.cost,
+      cost: isSaleComposite(p) ? compositeCost(p, byId) : p.cost,
       unitsPerPack: upp,
       unit: p.unit,
       stock: p.stock,

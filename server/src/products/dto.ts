@@ -27,6 +27,8 @@ export class CreateProductDto {
   @IsOptional() @IsString() @MaxLength(40) type?: string
   // Сырьё/полуфабрикат (1.8.5): false — товар не для прямой продажи, в кассе его нет
   @IsOptional() @IsBoolean() forSale?: boolean
+  // Когда списывается сырьё по техкарте (1.8.33): 'sale' — при продаже, 'production' — при выпуске
+  @IsOptional() @IsIn(['sale', 'production']) recipeMode?: string
   // Состав товара (1.8.5): [{ ingredientId, units }] — из каких товаров он собирается.
   // Содержимое строк сервер нормализует сам (common/recipe.ts), поэтому глубоко не валидируем
   @IsOptional() @IsArray() recipe?: any[]
@@ -59,6 +61,8 @@ export class UpdateProductDto {
   @IsOptional() @IsString() @MaxLength(40) type?: string
   // Сырьё/полуфабрикат (1.8.5): false — товар не для прямой продажи, в кассе его нет
   @IsOptional() @IsBoolean() forSale?: boolean
+  // Когда списывается сырьё по техкарте (1.8.33): 'sale' — при продаже, 'production' — при выпуске
+  @IsOptional() @IsIn(['sale', 'production']) recipeMode?: string
   // Состав товара (1.8.5): [{ ingredientId, units }]. Нормализуется на сервере (common/recipe.ts)
   @IsOptional() @IsArray() recipe?: any[]
   // Окно знает упаковку дробного товара (мешок 50 кг, 1.5.12). Прежние окна её не знали и у

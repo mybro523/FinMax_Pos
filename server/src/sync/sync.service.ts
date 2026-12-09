@@ -10,7 +10,8 @@ import { D, discountOf } from '../common/money'
 import { costInPack, weightedPackCost } from '../common/cost'
 import { applyOwnPiece, applyPackChanges } from '../arrivals/arrivals.service'
 import { addUnits, consumeUnitsTolerant, lockProducts, returnExpiry, shortageWorth, uppOf } from '../common/stock'
-import { loadRecipes } from '../common/recipe'
+import { loadSaleRecipes } from '../common/recipe'
+import { otmenitVypuskIn, proizvestiIn } from '../production/production.service'
 import { Count, firstCountAfter, forgetShortageDoc, lockInventories, pruneCounted, rememberShortageDoc, shortageDocOf } from '../common/counted'
 import { TX, TX_LONG, TX_SNAPSHOT } from '../common/tx'
 import { setCashMoves, setExpenseCash, setSupplierCash, setSupplierRefund, shiftTotals } from '../shifts/totals'
@@ -39,6 +40,8 @@ import {
   parseShiftClose,
   parseShiftOpen,
   parseSkladEdit,
+  parseProduction,
+  parseProductionDelete,
   parseSkladToShop,
   parseSupplierReturn,
   parseWriteOff,
@@ -159,6 +162,9 @@ const TOUCHES: Record<OpType, string[]> = {
   // Возврат поставщику: склад, долг поставщика, деньги «в кассу» — в смене
   'supplier.return': ['supplierReturns', 'products', 'suppliers', 'shifts'],
   // Склад (1.8.0): перенос кладёт товар в магазин, правка меняет только склад
+  // Выпуск продукции (1.8.33): уходит сырьё (магазин или склад), приходит готовое
+  production: ['productions', 'products', 'skladBatches'],
+  'production.delete': ['productions', 'products', 'skladBatches'],
   'sklad.toShop': ['skladBatches', 'skladMoves', 'products'],
   'sklad.edit': ['skladBatches', 'skladMoves'],
   // ── Справочники и правки документов без связи ──
@@ -510,6 +516,10 @@ export class SyncService {
         return this.applyIncome(tx, parseIncome(payload), ctx)
       case 'supplier.return':
         return this.applySupplierReturn(tx, parseSupplierReturn(payload), ctx)
+      case 'production':
+        return this.applyProduction(tx, parseProduction(payload), ctx)
+      case 'production.delete':
+        return this.applyProductionDelete(tx, parseProductionDelete(payload))
       case 'sklad.toShop':
         return this.applySkladToShop(tx, parseSkladToShop(payload), ctx)
       case 'sklad.edit':
@@ -767,7 +777,7 @@ export class SyncService {
     // 1.5.12), прежние кассы не шлют — тогда из карточки
     const ids = [...new Set(p.items.map((l) => l.productId))]
     // Состав (1.8.5): у составного товара списываются ингредиенты — их тоже под замок и в known
-    const recipes = await loadRecipes(tx, ids)
+    const recipes = await loadSaleRecipes(tx, ids)
     const ingredientIds = [...new Set([...recipes.values()].flat().map((r) => r.ingredientId))]
     await lockProducts(tx, [...ids, ...ingredientIds])
     const known = new Map((await tx.product.findMany({ where: { id: { in: [...new Set([...ids, ...ingredientIds])] } }, select: { id: true, name: true, unit: true } })).map((x) => [x.id, x]))
@@ -1384,6 +1394,27 @@ export class SyncService {
   // Перенос в магазин сделан на кассе, возможно без связи: товар уже переложили руками.
   // Отказать задним числом нельзя — берём со склада сколько есть (sklad.service, tolerant).
   // Документ получает id кассы: касса и сервер видят одну и ту же запись
+  // ── Выпуск продукции с кассы без связи (1.8.33) ──
+  // Торты уже испекли — отказать задним числом нельзя. Берём сырьё, сколько есть, а
+  // нехватку считаем по нынешней закупочной (tolerant): иначе документ кассы пропал бы,
+  // а готовый товар остался бы на полке без списанного сырья
+  private async applyProduction(tx: Tx, p: ReturnType<typeof parseProduction>, ctx: Ctx): Promise<string> {
+    const doc = await proizvestiIn(
+      tx,
+      { id: p.id, clientId: p.id, date: p.date, productId: p.productId, units: p.units, src: p.src, expiryDate: p.expiryDate, note: p.note },
+      ctx.tenantUserId,
+      { tolerant: true },
+    )
+    return doc.id
+  }
+
+  // Отмена выпуска с кассы: документа уже нет (отменили и на сайте) — это не ошибка
+  private async applyProductionDelete(tx: Tx, p: ReturnType<typeof parseProductionDelete>): Promise<string | null> {
+    if (!(await tx.production.findUnique({ where: { id: p.id }, select: { id: true } }))) return null
+    await otmenitVypuskIn(tx, p.id)
+    return p.id
+  }
+
   private async applySkladToShop(tx: Tx, p: ReturnType<typeof parseSkladToShop>, ctx: Ctx): Promise<string> {
     const move = await skladToShopIn(tx, { id: p.id, clientId: p.id, date: p.date, note: p.note, items: p.items }, ctx.tenantUserId, { tolerant: true, at: p.date })
     return move.id
@@ -1796,6 +1827,8 @@ export class SyncService {
       // Склад (1.8.0): пустая партия удаляется — касса получает её в списке на удаление
       skladBatches: await load('SkladBatch', (part) => tx.skladBatch.findMany({ where: inIds(part) })),
       skladMoves: await load('SkladMove', (part) => tx.skladMove.findMany({ where: inIds(part), include: SKLAD_WITH_USER })),
+      // Выпуск продукции (1.8.33): документы доходят до кассы — там свой журнал выпусков
+      productions: await load('Production', (part) => tx.production.findMany({ where: inIds(part), include: withUser })),
       // Изменение строки листа записано в журнал номером самого листа (миграция 20261024)
       // Лист за пределами окна (давний применённый) уходит из ответа как удалённый: касса его
       // и так убирает по сроку, а качать его заново целиком незачем

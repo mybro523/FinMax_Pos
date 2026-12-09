@@ -35,7 +35,7 @@ import { foldSheetEdit, SHEET_TBL } from './sheet.mjs'
 // по сети — писать в базу что попало нельзя
 const COLS = {
   products: [
-    'ord', 'name', 'barcode', 'category', 'type', 'priceC', 'pieceC', 'minStock', 'unit', 'unitsPerPack', 'dosage', 'analogIds', 'image', 'forSale',
+    'ord', 'name', 'barcode', 'category', 'type', 'priceC', 'pieceC', 'minStock', 'unit', 'unitsPerPack', 'dosage', 'analogIds', 'image', 'forSale', 'recipeMode',
     'createdAt', 'sCostC', 'costC', 'sExpiry', 'expiryDate',
   ],
   categories: ['ord', 'name', 'noExpiry', 'createdAt'],
@@ -54,8 +54,11 @@ export const EDIT_TABLES = Object.keys(COLS)
 export const EDIT_COLS = COLS
 // Виды документов, которые можно править и удалять поправкой
 // Документы, которые можно поправить или удалить здесь, не дожидаясь сервера.
-// Чек и возврат покупателю (1.8.26) — удалением из истории активности: правок у них нет
-const DOC_KINDS = new Set(['expense', 'income', 'cashmove', 'supplierreturn', 'supplierpayment', 'arrival', 'inventory', 'sale', 'return'])
+// Чек и возврат покупателю (1.8.26) — удалением из истории активности: правок у них нет.
+// Выпуск продукции (1.8.33) — отменой: правок у него тоже нет, только удаление
+const DOC_KINDS = new Set([
+  'expense', 'income', 'cashmove', 'supplierreturn', 'supplierpayment', 'arrival', 'inventory', 'sale', 'return', 'production',
+])
 
 // Суммы, которые ведёт сервер, и куда переходит поправка, когда он её принял
 export const ADJ = { supplierDebt: 'supplierDebt', expenseCash: 'expenseCash', supplierCash: 'supplierCash' }

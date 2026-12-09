@@ -16,7 +16,7 @@
 //   • суммы смены складываются из чеков, поэтому Z-отчёт сходится сам.
 //
 // Чек, по которому уже оформляли возврат, не удаляем: возврат повис бы сам по себе.
-import { customerRow, debtMove, recipeOf } from '../catalog.mjs'
+import { customerRow, debtMove, saleRecipeOf } from '../catalog.mjs'
 import { bad, inTx, newId, notFound } from '../db.mjs'
 import { enqueue, liveDoc, returnsOfSale } from '../docs.mjs'
 import { recordDocEdit } from '../edits.mjs'
@@ -59,7 +59,7 @@ export function deleteSale(ctx, id) {
     const vernut = new Map()
     const costOf = new Map()
     for (const [pid, n] of units) {
-      const recipe = recipeOf(db, pid)
+      const recipe = saleRecipeOf(db, pid)
       if (recipe && recipe.length) {
         for (const r of recipe) {
           const need = (Number(r.units) || 0) * n

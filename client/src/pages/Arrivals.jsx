@@ -1,5 +1,5 @@
 import { useState, useMemo, useEffect } from 'react'
-import { LuTrash2, LuPencil, LuList, LuPackagePlus, LuWallet, LuChartColumn, LuSearch, LuRotateCcw, LuUndo2, LuTag, LuReceiptText, LuWarehouse, LuWheat } from 'react-icons/lu'
+import { LuTrash2, LuPencil, LuList, LuPackagePlus, LuWallet, LuChartColumn, LuSearch, LuRotateCcw, LuUndo2, LuTag, LuReceiptText, LuWarehouse, LuWheat, LuChefHat } from 'react-icons/lu'
 import { useLocation, useNavigate } from 'react-router-dom'
 import Layout from '../components/Layout'
 import StickyBar, { useTelefon } from '../components/StickyBar'
@@ -28,6 +28,7 @@ import NewArrival from './prihod/NewArrival'
 import Balance, { useBalance } from './prihod/Balance'
 import Reports, { useReports } from './prihod/Reports'
 import ReturnTab, { REFUNDS } from './prihod/ReturnTab'
+import Production from './prihod/Production'
 import PrihodNakleyki from '../components/PrihodNakleyki'
 import CennikiModal from '../components/Cenniki'
 import { PerenosForm } from '../components/SkladPerenos'
@@ -93,6 +94,10 @@ export default function Arrivals() {
   // ищутся только товары для продажи, в «Приходе сырья» — только сырьё. Модуль
   // «Сырьё и состав» выключен — вкладки нет, а «Новое поступление» работает как раньше
   const rawOn = useModul('raw')
+  // ── Выпуск продукции — третья накладная (1.8.33) ──
+  // Торт пекут заранее: сырьё списывается выпуском, а не в чеке. Вкладка есть, только
+  // когда включены оба модуля — без техкарты («Сырьё и состав») выпускать нечего
+  const vypuskOn = useModul('proizvodstvo') && rawOn && can('production.view')
   const tovary = useMemo(() => (rawOn ? products.filter((p) => p.forSale !== false) : products), [products, rawOn])
   const syrio = useMemo(() => products.filter((p) => p.forSale === false), [products])
   // Склад (1.8.0): «Свой склад» слева — перенос со склада в магазин
@@ -152,6 +157,9 @@ export default function Arrivals() {
     { key: 'journal', label: t('Поступления'), Icon: LuList, tour: 'arr.tab-journal', ok: true },
     { key: 'new', label: t('Новое поступление'), Icon: LuPackagePlus, tour: 'arr.new', ok: can('arrivals.create'), badge: strok('tovar') },
     { key: 'newRaw', label: t('Приход сырья'), Icon: LuWheat, tour: 'arr.tab-raw', ok: rawOn && can('arrivals.create'), badge: strok('syrio') },
+    // Подпись короткая: семь вкладок с «Выпуском продукции» не влезали в ряд на обычном
+    // ноутбуке и уезжали в прокрутку. Что это за выпуск, написано заголовком самой вкладки
+    { key: 'vypusk', label: t('Выпуск'), Icon: LuChefHat, tour: 'arr.tab-vypusk', ok: vypuskOn },
     { key: 'return', label: t('Возврат'), Icon: LuUndo2, tour: 'arr.tab-return', ok: true, badge: st.ret.lines.length },
     { key: 'balance', label: t('Платежи и баланс'), Icon: LuWallet, tour: 'arr.tab-balance', ok: supView },
     { key: 'reports', label: t('Отчёты'), Icon: LuChartColumn, tour: 'arr.tab-reports', ok: supView },
@@ -467,6 +475,8 @@ export default function Arrivals() {
               }}
             />
           )}
+
+          {tab === 'vypusk' && <Production products={products} range={range} periodLabel={periodLabel} />}
 
           {tab === 'return' && (
             <ReturnTab products={products} suppliers={suppliers} sup={sup} arrivals={arrivals} returns={supReturns} range={range} loading={loading} periodLabel={periodLabel} />
