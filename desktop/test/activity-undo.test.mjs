@@ -14,6 +14,7 @@ import { listActivity, logActivity, snapshotRef } from '../src/local/activity.mj
 import { recipeOf } from '../src/local/catalog.mjs'
 import { listDocs } from '../src/local/docs.mjs'
 import { undoActivity } from '../src/local/ops/activityundo.mjs'
+import { applyPull } from '../src/local/snapshot.mjs'
 import { createExpense } from '../src/local/ops/expense.mjs'
 import { payDebt } from '../src/local/ops/customer.mjs'
 import { createProduct, deleteProduct, updateProduct } from '../src/local/ops/products.mjs'
@@ -175,4 +176,14 @@ test('на соседней кассе чеки не удаляют: главн�
 test('номера строк журнала чужими не бывают: нет такой — так и сказано', () => {
   const db = shop()
   refused(() => ubrat(ctx(db), 'net-takoy'), 404, 'Запись не найдена')
+})
+
+test('документ удалили на сайте — его строки уходят и из истории этой кассы', () => {
+  const db = shop()
+  const c = ctx(db)
+  const e = zapros(db, c, 'POST', '/expenses', () => createExpense(c, { category: 'Аренда', amount: 500, date: '2026-10-01' }))
+  assert.equal(istoriya(db).length, 1)
+  // Сервер прислал: такого расхода у него больше нет (его убрали на сайте)
+  applyPull(db, { full: false, cursor: '100', data: { expenses: { upsert: [], remove: [e.id] } } }, { now: c.now })
+  assert.equal(istoriya(db).length, 0, 'следов удалённого расхода не осталось и здесь')
 })

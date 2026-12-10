@@ -12,6 +12,7 @@
 // Сервер отвечает двумя способами. Полный ответ (первый обмен) — «вот всё, что у меня
 // есть»: раздел заменяется целиком. Частичный — «вот что изменилось с прошлого раза»:
 // записи дописываются, меняются и удаляются по одной.
+import { dropDoc } from './activity.mjs'
 import { getMeta, inTx, q, setMeta } from './db.mjs'
 import { KINDS, putDoc, WINDOW_DAYS } from './docs.mjs'
 import { docState, replayEdits } from './edits.mjs'
@@ -384,9 +385,13 @@ function applyDocs(db, kind, docs, full) {
     if (peerClosed && peerClosed.has(d.id) && !d.closedAt) continue
     putDoc(db, kind, d, { sync: 'synced' })
   }
-  // Удалённый здесь, которого нет и у сервера, — ушёл совсем
+  // Удалённый здесь, которого нет и у сервера, — ушёл совсем. Вместе с ним уходят и его
+  // строки истории активности (1.8.34): документ удалили на сайте — следов не остаётся и тут
   const drop = q(db, "DELETE FROM docs WHERE kind = ? AND id = ? AND sync IN ('synced', 'deleted')")
-  for (const id of docs.remove) drop.run(kind, id)
+  for (const id of docs.remove) {
+    drop.run(kind, id)
+    dropDoc(db, id)
+  }
 }
 
 // Листы пересчёта (1.4.15): копия сервера ложится основой всегда — насчитанное здесь и на
@@ -411,7 +416,10 @@ function applySheets(db, docs, full) {
       if (!known.has(r.id)) gone.run(r.id)
     }
   }
-  for (const id of docs.remove) gone.run(id)
+  for (const id of docs.remove) {
+    gone.run(id)
+    dropDoc(db, id)
+  }
 }
 
 // Сколько дней хранить то, что сервер уже принял: операции в очереди и движения
