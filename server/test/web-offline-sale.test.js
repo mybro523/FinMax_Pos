@@ -51,8 +51,12 @@ function makeService({ seen = null } = {}) {
   }
   const events = { changed: (...k) => changed.push(...k) }
   const accounts = { get: async (id) => ({ id, pharmacyId: 'ph1', role: 'cashier', tenantUserId: 'u-' + id, roleRef: { permissions: ['pos.sell'] } }) }
-  const svc = new SyncService(prisma, accounts, {}, events, {}, {})
-  return { svc, created, changed }
+  // История активности (1.8.34): чеки с касс и сайта ложатся в журнал — подменяем её,
+  // чтобы видеть, что записалось, и не трогать базу
+  const logged = []
+  const activity = { log: async (z, user, extra) => logged.push({ z, user, extra }), dropDoc: async () => {} }
+  const svc = new SyncService(prisma, activity, accounts, {}, events, {}, {})
+  return { svc, created, changed, logged }
 }
 
 const cashier = { sub: 'acc-kassir', role: 'cashier', tenantUserId: 'u1', pharmacyId: 'ph1', permissions: ['pos.sell'], modulesOff: [] }

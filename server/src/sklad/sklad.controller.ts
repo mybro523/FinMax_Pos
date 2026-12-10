@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Post, Query } from '@nestjs/common'
+import { Body, Controller, Delete, Get, Param, Post, Query } from '@nestjs/common'
 import { CurrentUser, Modul, Perm } from '../auth/decorators'
 import { PeriodQuery } from '../common/period'
 import { SkladService } from './sklad.service'
@@ -35,5 +35,13 @@ export class SkladController {
   @Perm('sklad.move')
   edit(@Body() dto: SkladEditDto, @CurrentUser() u: any) {
     return this.sklad.edit(dto, u?.tenantUserId)
+  }
+
+  // Ошибочный перенос или правку остатка убирают из истории активности (1.8.34):
+  // перенесённое возвращается на склад, прибавка остатка снимается
+  @Delete('moves/:id')
+  @Perm('sklad.move')
+  removeMove(@Param('id') id: string) {
+    return this.sklad.removeMove(id)
   }
 }

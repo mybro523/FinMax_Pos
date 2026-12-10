@@ -1,14 +1,20 @@
-import { Controller, Get, Query } from '@nestjs/common'
+import { Controller, Delete, Get, Param, Query } from '@nestjs/common'
 import { ActivityService } from './activity.service'
-import { Perm } from '../auth/decorators'
+import { UndoService } from './undo.service'
+import { DocsService } from './docs.service'
+import { CurrentUser, Perm } from '../auth/decorators'
+import { OWNER_ONLY } from '../auth/permissions'
 
-// ── История активности (1.8.26) ──
-// Только чтение: удаляют запись через её же раздел (расход — в расходах, приход — в
-// приходах), и тогда документ уходит вместе со строками журнала. Отдельного «удалить
-// запись» тут нет намеренно — иначе пересчёт денег пришлось бы повторять второй раз.
+// ── История активности (1.8.26, отмена действий — 1.8.34) ──
+// Журнал читает тот, кому открыта история. Отменяет действие только владелец: одно
+// нажатие здесь может убрать день работы (смену с чеками), и права раздела для этого мало.
 @Controller('activity')
 export class ActivityController {
-  constructor(private readonly activity: ActivityService) {}
+  constructor(
+    private readonly activity: ActivityService,
+    private readonly undo: UndoService,
+    private readonly docs: DocsService,
+  ) {}
 
   @Get()
   @Perm('activity.view')
@@ -22,5 +28,22 @@ export class ActivityController {
     @Query('limit') limit?: string,
   ) {
     return this.activity.list({ from, to, section, userId, q, before, limit: Number(limit) || undefined })
+  }
+
+  // Что лежит в смене — показываем ДО удаления, чтобы владелец видел цену нажатия
+  @Get('shift/:id')
+  @Perm(OWNER_ONLY)
+  shift(@Param('id') id: string) {
+    return this.docs.shiftContents(id)
+  }
+
+  // ── Удалить запись ──
+  // row=1 — убрать только строку журнала, не трогая данные: так убирают записи, которые
+  // отменить нечем (сделаны до 1.8.34). Без этого — полная отмена действия
+  @Delete(':id')
+  @Perm(OWNER_ONLY)
+  remove(@Param('id') id: string, @Query('row') row: string, @CurrentUser() u: any) {
+    if (row === '1') return this.undo.dropRow(id)
+    return this.undo.undo(id, { accountId: u?.sub, pharmacyId: u?.pharmacyId })
   }
 }

@@ -74,6 +74,8 @@ export function payDebt(ctx, customerId, raw) {
     }
     putDoc(db, 'payment', payment, { sync: 'pending', deviceId: ctx.deviceId })
     enqueue(db, { id: opId, type: 'debt.pay', accountId: ctx.user.accountId, payload: { payment, deviceId: ctx.deviceId }, now })
-    return customerView(customerRow(db, customerId))
+    // Номер погашения — наружу: по нему история активности находит запись и отменяет её
+    // (1.8.34). Окну он не мешает: оно берёт из ответа долг покупателя
+    return { ...customerView(customerRow(db, customerId)), paymentId: payment.id }
   })
 }

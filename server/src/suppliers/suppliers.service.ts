@@ -4,7 +4,7 @@ import { PrismaService } from '../prisma/prisma.service'
 import { D } from '../common/money'
 import { TX } from '../common/tx'
 import { periodFilter, PeriodQuery, MAX_ROWS } from '../common/period'
-import { setSupplierCash } from '../shifts/totals'
+import { recountClosedShift, setSupplierCash } from '../shifts/totals'
 import { lockShift, openShiftFor } from '../shifts/till'
 import { changedFields, forgetStamps, stamp } from '../common/stamps'
 import { CreateSupplierDto, PaySupplierDto, UpdateSupplierDto } from './dto'
@@ -196,9 +196,9 @@ export class SuppliersService {
 
   // Оплату внесли по ошибке — отменить. Из кассы — только пока смена открыта:
   // закрытая смена уже посчитана с этими деньгами
-  async removePayment(id: string) {
+  async removePayment(id: string, force = false) {
     await this.prisma.$transaction(async (tx) => {
-      if (!(await removePaymentIn(tx, id))) throw new NotFoundException('Оплата не найдена')
+      if (!(await removePaymentIn(tx, id, { force }))) throw new NotFoundException('Оплата не найдена')
     }, TX)
     return { ok: true }
   }
@@ -216,16 +216,20 @@ export class SuppliersService {
 // ── Отменить оплату поставщику ──
 // Общая часть для сайта и для отмены, сделанной на кассе без связи (sync). Оплаты уже
 // нет — false. Из кассы — только пока смена открыта: закрытая уже посчитана с этими деньгами
-export async function removePaymentIn(tx: Tx, id: string): Promise<boolean> {
+// force (1.8.34) — удаление идёт из истории активности, и его делает владелец. Запрет
+// «смена уже закрыта» для него снимается: он как раз и убирает ошибку задним числом, а
+// итоги закрытой смены пересчитываются следом, чтобы касса сошлась.
+export async function removePaymentIn(tx: Tx, id: string, opts: { force?: boolean } = {}): Promise<boolean> {
   const payment = await tx.supplierPayment.findUnique({ where: { id } })
   if (!payment) return false
   if (payment.fromCash && payment.shiftId) {
     const shift = await lockShift(tx, payment.shiftId)
-    if (shift?.closedAt) throw new BadRequestException(PAYMENT_SHIFT_CLOSED)
+    if (shift?.closedAt && !opts.force) throw new BadRequestException(PAYMENT_SHIFT_CLOSED)
   }
   const supplier = await lockSupplier(tx, payment.supplierId)
   await tx.supplierPayment.delete({ where: { id } })
   if (supplier) await tx.supplier.update({ where: { id: supplier.id }, data: { debt: { increment: payment.amount } } })
   if (payment.fromCash && payment.shiftId) await setSupplierCash(tx, payment.shiftId)
+  await recountClosedShift(tx, payment.shiftId)
   return true
 }

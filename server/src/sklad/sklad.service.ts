@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable } from '@nestjs/common'
+import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common'
 import { Prisma } from '@prisma/client'
 import { PrismaService } from '../prisma/prisma.service'
 import { D } from '../common/money'
@@ -7,7 +7,7 @@ import { periodFilter, PeriodQuery, MAX_ROWS } from '../common/period'
 import { weightedPackCost } from '../common/cost'
 import { isDrob, KG } from '../common/piece'
 import { isExpired } from '../common/time'
-import { addUnits, byFefo, expiryFrom, lockProducts, uppOf } from '../common/stock'
+import { addUnits, byFefo, consumeUnits, expiryFrom, lockProducts, uppOf } from '../common/stock'
 import { same, stamp } from '../common/stamps'
 import { SkladEditDto, SkladToShopDto } from './dto'
 
@@ -233,6 +233,57 @@ export async function skladEditIn(tx: Tx, input: EditInput, userId: string | nul
   })
 }
 
+// ── Удаление складского документа (1.8.34) ──
+//
+// Ошибочный перенос или правку остатка владелец убирает из истории активности. Откат
+// зеркальный тому, что документ сделал:
+//   • перенос в магазин — снимаем перенесённое с полки и кладём назад на склад, теми же
+//     партиями (срок и закупочная записаны в строках документа);
+//   • правка остатка — прибавку со склада снимаем, убавку возвращаем.
+//
+// Перенесённое уже продали — отказываем: иначе остаток магазина ушёл бы в минус, а
+// «точные цифры» — главное, ради чего это удаление и делается.
+//
+// Средняя закупочная товара, которую перенос подвинул, остаётся прежней: она считается
+// по всему, что в магазине есть сейчас, и пересчёт назад дал бы другое число, чем до
+// переноса. На остатки и деньги это не влияет — только на цену будущей продажи.
+export async function skladMoveDeleteIn(tx: Tx, id: string) {
+  const doc = await tx.skladMove.findUnique({ where: { id } })
+  if (!doc) throw new NotFoundException('Складской документ не найден')
+  const lines = (Array.isArray(doc.items) ? doc.items : []) as unknown as {
+    productId?: string
+    name?: string
+    units?: number
+    cost?: number | string
+    expiryDate?: string | null
+  }[]
+  const ids = [...new Set(lines.map((l) => l.productId).filter((x): x is string => !!x))]
+  await lockProducts(tx, ids)
+  for (const l of lines) {
+    const pid = l.productId
+    const units = Math.trunc(Number(l.units) || 0)
+    if (!pid || units === 0) continue
+    const cost = D(l.cost ?? 0)
+    const exp = l.expiryDate ? new Date(l.expiryDate) : null
+    if (doc.kind === 'toShop') {
+      const p = await tx.product.findUnique({ where: { id: pid }, select: { name: true } })
+      await consumeUnits(tx, pid, units, p?.name || 'товар')
+      await tx.skladBatch.create({ data: { productId: pid, units, cost: cost.toDecimalPlaces(2), expiryDate: exp } })
+      continue
+    }
+    // Правка остатка: плюс — снимаем со склада, минус — возвращаем на склад
+    if (units > 0) {
+      const p = await tx.product.findUnique({ where: { id: pid } })
+      if (!p) throw new BadRequestException('Товар не найден')
+      await takeFromSklad(tx, p, units)
+    } else {
+      await tx.skladBatch.create({ data: { productId: pid, units: -units, cost: cost.toDecimalPlaces(2), expiryDate: exp } })
+    }
+  }
+  await tx.skladMove.delete({ where: { id } })
+  return { ok: true as const, id }
+}
+
 // Приход на склад: каждая строка — своя партия склада (arrivals.service, sync)
 export async function addToSklad(tx: Tx, productId: string, units: number, cost: Prisma.Decimal, expiryDate: Date | null, arrivalId: string) {
   if (units <= 0) return
@@ -275,5 +326,10 @@ export class SkladService {
     // Сайт: остаток уже такой — отказ «Остаток не изменился» (null бывает только у кассы)
     const run = (tx: Tx) => skladEditIn(tx, input, userId ?? null) as Promise<NonNullable<Awaited<ReturnType<typeof skladEditIn>>>>
     return orExisting(this.prisma, dto.clientId, () => this.prisma.$transaction(run, TX))
+  }
+
+  // Удаление документа склада из истории активности (1.8.34)
+  removeMove(id: string) {
+    return this.prisma.$transaction((tx) => skladMoveDeleteIn(tx, id), TX)
   }
 }

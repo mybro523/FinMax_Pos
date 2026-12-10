@@ -61,6 +61,18 @@ function analogsOf(text) {
   }
 }
 const valueOf = (row, f) => (FIELDS[f].fromRow ? FIELDS[f].fromRow(row) : row[FIELDS[f].col] ?? '')
+// Строка таблицы → поля запроса (1.8.34): снимок «как было» из истории активности
+// становится такой же формой, какую присылает окно, — и правка отменяется тем же
+// обработчиком, без второго набора правил
+export function fieldsFromRow(row) {
+  const out = {}
+  if (!row || typeof row !== 'object') return out
+  for (const k of Object.keys(FIELDS)) {
+    if (!(FIELDS[k].col in row)) continue
+    out[k] = valueOf(row, k)
+  }
+  return out
+}
 const same = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null)
 
 // Поля из запроса окна — с теми же пределами, что у сервера (products/dto.ts)
@@ -147,7 +159,10 @@ function writeRecipe(db, productId, recipe) {
 }
 
 // ── Завести товар ──
-export function createProduct(ctx, raw) {
+// opts.id (1.8.34) — завести с ПРЕЖНИМ номером: так история активности возвращает
+// на место товар, удалённый по ошибке. Чеки и приходы ссылаются на номер, и новый
+// товар их бы не вернул
+export function createProduct(ctx, raw, opts) {
   const { db, now } = ctx
   const { fields: f, stock = 0, looseUnits = 0, expiryDate = null, recipe } = readFields(raw)
   if (!f.name) throw bad('Укажите название товара')
@@ -163,7 +178,7 @@ export function createProduct(ctx, raw) {
 
   return inTx(db, () => {
     if (productByBarcode(db, f.barcode)) throw new ApiError(409, BARCODE_TAKEN)
-    const id = newId()
+    const id = opts?.id || newId()
     const opId = newId()
     const at = new Date(now).toISOString()
     const costC = toCents(f.cost ?? 0)

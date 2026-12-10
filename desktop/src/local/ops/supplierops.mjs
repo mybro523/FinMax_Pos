@@ -59,7 +59,7 @@ function readSupplier(raw, partial) {
 
 const viewOf = (db, user, id) => suppliersList(db, hasPerm(user, 'suppliers.view')).find((s) => s.id === id)
 
-export function createSupplier(ctx, raw) {
+export function createSupplier(ctx, raw, opts) {
   const { db, now } = ctx
   const { fields: f, openingDebt } = readSupplier(raw, false)
   // Долг на начало — как на сайте: только у того, кому видны долги
@@ -67,7 +67,7 @@ export function createSupplier(ctx, raw) {
   const openingC = sees ? toCents(openingDebt || 0) : 0
   return inTx(db, () => {
     if (q(db, 'SELECT 1 FROM suppliers WHERE name = ?').get(f.name)) throw bad(SUPPLIER_EXISTS)
-    const id = newId()
+    const id = opts?.id || newId()
     const opId = newId()
     const createdAt = at(now)
     const row = { name: f.name, phone: f.phone || '', note: f.note || '', openingDebtC: sees ? openingC : null, sDebtC: sees ? openingC : null, debtArrivals: sees ? 0 : null, createdAt }

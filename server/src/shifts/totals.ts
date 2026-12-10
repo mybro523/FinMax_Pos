@@ -172,3 +172,15 @@ export async function shiftTotals(tx: Tx, shift: { id: string; openingCash: Pris
     difference: D(0),
   }
 }
+
+// ── Документ из смены удалили (1.8.34) ──
+// У ЗАКРЫТОЙ смены итоги записаны в саму смену (Z-отчёт считали на момент закрытия).
+// Удалили из неё чек, расход или погашение долга — записанные итоги станут неправдой,
+// и отчёты показали бы выручку, которой нет. Поэтому пересчитываем их заново по тому,
+// что в смене осталось. У открытой смены итоги считаются на лету — её не трогаем.
+export async function recountClosedShift(tx: Tx, shiftId: string | null | undefined) {
+  if (!shiftId) return
+  const shift = await tx.shift.findUnique({ where: { id: shiftId } })
+  if (!shift?.closedAt) return
+  await tx.shift.update({ where: { id: shift.id }, data: await shiftTotals(tx, shift) })
+}

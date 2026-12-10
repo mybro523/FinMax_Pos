@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Post, Query } from '@nestjs/common'
+import { Body, Controller, Delete, Get, Param, Post, Query } from '@nestjs/common'
 import { WriteOffsService } from './writeoffs.service'
 import { CurrentUser, Modul, Perm } from '../auth/decorators'
 import { PeriodQuery } from '../common/period'
@@ -23,5 +23,13 @@ export class WriteOffsController {
   @Perm('writeoffs.create')
   create(@Body() dto: CreateWriteOffDto, @CurrentUser() u: any) {
     return this.writeOffs.create(dto, u?.tenantUserId)
+  }
+
+  // Ошибочное списание убирают из истории активности (1.8.34): товар возвращается на остаток
+  @Delete(':id')
+  @Modul('writeoffs')
+  @Perm('writeoffs.create')
+  remove(@Param('id') id: string) {
+    return this.writeOffs.remove(id)
   }
 }

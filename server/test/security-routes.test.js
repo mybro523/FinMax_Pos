@@ -85,3 +85,32 @@ test('схема магазина нигде не берётся из парам
   })(SRC)
   assert.deepEqual(offenders, [], 'схема из запроса вместо токена')
 })
+
+test('удаление записи истории и удаление смены — только владельцу (1.8.34)', () => {
+  // Одно нажатие здесь убирает день работы (смену с чеками) или возвращает прежнюю цену
+  // товара. Права раздела «История активности» для этого мало: нужен владелец (OWNER_ONLY —
+  // право, которого нет ни в одной роли, и true оно только у founder)
+  const activity = read(path.join(SRC, 'activity', 'activity.controller.ts'))
+  for (const m of ['@Delete(\':id\')', '@Get(\'shift/:id\')']) {
+    const at = activity.indexOf(m)
+    assert.ok(at > 0, `в истории активности нет метода ${m}`)
+    assert.ok(activity.slice(at, at + 160).includes('@Perm(OWNER_ONLY)'), `${m} в истории активности открыт не только владельцу`)
+  }
+  const shifts = read(path.join(SRC, 'shifts', 'shifts.controller.ts'))
+  const del = shifts.indexOf("@Delete(':id')")
+  assert.ok(del > 0, 'у смен нет удаления')
+  assert.ok(shifts.slice(del, del + 160).includes('@Perm(OWNER_ONLY)'), 'смену со всеми чеками может удалить не только владелец')
+})
+
+test('у разделов, которые видны в истории, есть чем удалить документ (1.8.34)', () => {
+  // «Удалить можно всё, что видно в журнале» — обещание владельцу. Если у раздела нет
+  // своего удаления, кнопка в истории упёрлась бы в 404
+  const need = [
+    ['writeoffs/writeoffs.controller.ts', "@Delete(':id')"],
+    ['sklad/sklad.controller.ts', "@Delete('moves/:id')"],
+    ['customers/payments.controller.ts', "@Delete(':id')"],
+    ['shifts/shifts.controller.ts', "@Delete(':id')"],
+  ]
+  const missing = need.filter(([file, mark]) => !read(path.join(SRC, ...file.split('/'))).includes(mark))
+  assert.deepEqual(missing.map(([f]) => f), [], 'раздел виден в истории, а удалять нечем')
+})

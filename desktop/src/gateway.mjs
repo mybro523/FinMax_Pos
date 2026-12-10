@@ -48,7 +48,7 @@ import { fiscalHuman } from './local/fiskal/messages.mjs'
 import { confirmLicence, hasLicence, licenceOf, licenceTerms, sealStatus, sealTerms, touchLicence } from './local/licence.mjs'
 import { ApiError, getMeta, inTx, newId, openDb, q, setMeta } from './local/db.mjs'
 import { getDoc, putDoc } from './local/docs.mjs'
-import { logActivity } from './local/activity.mjs'
+import { dropActivityRow, dropDoc, logActivity, snapshotRef } from './local/activity.mjs'
 import { REJECTED_SALE } from './local/ops/return.mjs'
 import {
   ackOp,
@@ -3930,6 +3930,12 @@ export function createGateway({
       // Касса магазина без интернета (1.7.0): остаток пересчётом меняют на главном
       register: standaloneShop && isRegister(),
     }
+    // ── Снимок «как было» (1.8.34) ──
+    // Прежние значения записи справочника (цена товара, имя поставщика) живут только до
+    // обработчика: дальше их уже не узнать. Снимаем их здесь — по ним владелец потом
+    // отменит ошибочную правку из истории активности
+    const before = snapshotRef(ph.db, req.method, route)
+
     let data
     try {
       // Фискальный принтер (1.8.21): продажу и смену проводим через устройство — только когда
@@ -3948,7 +3954,7 @@ export function createGateway({
     // его строки снимаются, чтобы следов не осталось. Журнал вспомогательный: ошибки
     // он глотает внутри, продажа из-за него упасть не должна
     if (req.method !== 'GET' && !(data && (data.__remote || data.__deep))) {
-      logActivity(ph.db, { method: req.method, route, body, data, user: ctx.user, now: ctx.now, log })
+      logActivity(ph.db, { method: req.method, route, body, data, user: ctx.user, now: ctx.now, log, before })
     }
 
     if (standaloneShop) {
@@ -3963,7 +3969,23 @@ export function createGateway({
     if (data && data.__deep) return deep(req, acc, ph, data.__deep)
     // Записи на кассе нет (давний приход) — за ней идём на сервер. __offline — свой текст на
     // случай, если сервера нет (лист пересчёта больше, чем можно завести без связи)
-    if (data && data.__remote) return online(req, acc, typeof data.__offline === 'string' ? data.__offline : '')
+    if (data && data.__remote) {
+      // Отмена записи из истории активности (1.8.34): касса сама такого не умеет, но знает,
+      // ЧЕМ это отменяется у сервера, — туда и просим, по адресу документа (__path).
+      // Удалось — снимаем свои строки журнала: у сервера свои номера строк, и в его
+      // ответе их нет
+      const ask = typeof data.__path === 'string' && data.__path ? { ...req, path: data.__path } : req
+      const res = await online(ask, acc, typeof data.__offline === 'string' ? data.__offline : '')
+      if ((data.__dropDoc || data.__dropRow) && res.status >= 200 && res.status < 300) {
+        try {
+          if (data.__dropDoc) dropDoc(ph.db, data.__dropDoc)
+          if (data.__dropRow) dropActivityRow(ph.db, data.__dropRow)
+        } catch (e) {
+          log.error('история активности: строку снять не удалось', e)
+        }
+      }
+      return res
+    }
     if (req.method !== 'GET') {
       // Сотрудники и роли — сразу во вход без интернета этой кассы
       if (TEAM_ROUTE.test(route)) teamToCore(ph)

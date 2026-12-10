@@ -1,7 +1,7 @@
-import { BadRequestException, Injectable } from '@nestjs/common'
+import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common'
 import { PrismaService } from '../prisma/prisma.service'
 import { D } from '../common/money'
-import { consumeUnits, lockProducts, uppOf } from '../common/stock'
+import { addUnits, consumeUnits, lockProducts, uppOf } from '../common/stock'
 import { TX } from '../common/tx'
 import { periodFilter, PeriodQuery, MAX_ROWS } from '../common/period'
 import { CreateWriteOffDto } from './dto'
@@ -74,5 +74,24 @@ export class WriteOffsService {
         include: { items: true, user: { select: { id: true, name: true } } },
       })
     }, TX)
+  }
+
+  // ── Удаление списания (1.8.34) ──
+  // Ошибочное списание владелец убирает из истории активности. Списание только снимало
+  // товар с остатка — значит, откат один: вернуть снятое назад, той же партией (срок и
+  // себестоимость записаны в строках) и теми же штуками. Убыток пропадёт из отчётов сам:
+  // он считается по журналу списаний, а записи в нём больше нет.
+  async remove(id: string) {
+    await this.prisma.$transaction(async (tx) => {
+      const doc = await tx.writeOff.findUnique({ where: { id }, include: { items: true } })
+      if (!doc) throw new NotFoundException('Списание не найдено')
+      await lockProducts(tx, doc.items.map((i) => i.productId).filter((x): x is string => !!x))
+      for (const it of doc.items) {
+        if (!it.productId || it.units <= 0) continue
+        await addUnits(tx, it.productId, it.units, it.cost, it.expiryDate, null, 'Удаление списания')
+      }
+      await tx.writeOff.delete({ where: { id } })
+    }, TX)
+    return { ok: true, id }
   }
 }

@@ -1,6 +1,7 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common'
 import { Prisma } from '@prisma/client'
 import { PrismaService } from '../prisma/prisma.service'
+import { recountClosedShift } from '../shifts/totals'
 import { grossOf, ownPiece } from '../common/piece'
 import { D } from '../common/money'
 import { addUnits, consumeUnits, lockProducts } from '../common/stock'
@@ -263,6 +264,9 @@ export class SalesService {
       // Расхождения по этому чеку — тоже след: убираем вместе с ним
       await tx.discrepancy.deleteMany({ where: { docId: id } })
       await tx.sale.delete({ where: { id } })
+      // Смена уже закрыта — её итоги записаны с этим чеком. Пересчитываем, иначе отчёты
+      // показывали бы выручку, которой больше нет (1.8.34)
+      await recountClosedShift(tx, sale.shiftId)
       return { ok: true, id }
     }, TX)
   }

@@ -1,5 +1,6 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common'
 import { PrismaService } from '../prisma/prisma.service'
+import { recountClosedShift } from '../shifts/totals'
 import { grossOf, isDrob, KG, refundOf } from '../common/piece'
 import { D } from '../common/money'
 import { addUnits, consumeUnitsTolerant, enteredExpiry, lockProducts, returnExpiry, uppOf } from '../common/stock'
@@ -262,6 +263,8 @@ export class ReturnsService {
       }
 
       await tx.saleReturn.delete({ where: { id } })
+      // Итоги закрытой смены считали вместе с этим возвратом (1.8.34)
+      await recountClosedShift(tx, ret.shiftId)
       return { ok: true, id }
     }, TX)
   }

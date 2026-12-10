@@ -1,41 +1,27 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { LuHistory, LuTrash2, LuSearch, LuRotateCcw } from 'react-icons/lu'
+import { LuHistory, LuTrash2, LuSearch, LuRotateCcw, LuMonitor } from 'react-icons/lu'
 import { api } from '../db/api'
 import { money } from '../db/store'
+import { useAuth } from '../db/auth'
 import { useT } from '../lib/i18n'
 import { useToast, useDialog } from './ui'
 
-// ── История активности (1.8.26) ──
+// ── История активности (1.8.26, удаление чего угодно — 1.8.34) ──
 //
-// Единый журнал всего, что делали в магазине: и документы (продажа, приход, расход,
-// деньги в кассе), и правки справочников (цена товара, сотрудник, категория). Нужен
-// владельцу, чтобы найти ошибочную запись и убрать её.
+// Единый журнал всего, что делали в магазине и на кассах: и документы (продажа, приход,
+// расход, деньги в кассе, смена), и правки справочников (цена товара, сотрудник,
+// категория). Нужен владельцу, чтобы найти ошибочную запись и убрать её.
 //
-// Удаление идёт через тот же раздел, что и обычно (расход — через расходы, приход — через
-// приходы): там уже написан пересчёт остатков, смены и долгов, и второй раз его повторять
-// нельзя. После удаления документ уходит вместе со своими строками журнала — следов не
-// остаётся нигде, а суммы везде сходятся.
+// С 1.8.34 убрать можно ЛЮБУЮ строку, и всё удаление идёт одной дверью — DELETE /activity/<id>.
+// Что за ней происходит, решает сервер по самой записи:
+//   • документ — удаляется своим разделом, с пересчётом остатков, кассы и долгов;
+//   • справочник заведён — заведённое удаляется;
+//   • справочник изменён — возвращаются прежние значения («как было» журнал снял в момент правки);
+//   • справочник удалён — запись восстанавливается.
+// Не вышло (товар уже в чеках, запись сделана до 1.8.34) — сервер объясняет причину, и
+// владельцу предлагается убрать саму строку, ничего не меняя в данных (?row=1).
 //
-// Правки справочников документа не имеют: их видно, но удалять нечего — цену просто
-// ставят заново.
-
-// Раздел записи → куда слать удаление. Нет в списке — запись не удаляется
-const UDALENIE = {
-  // Чек и возврат покупателю (1.8.26): товар возвращается на склад, долг покупателя
-  // снимается, смена пересчитывается сама. Фискальный чек в налоговой при этом остаётся
-  sale: (id) => `/sales/${id}`,
-  return: (id) => `/returns/${id}`,
-  expense: (id) => `/expenses/${id}`,
-  income: (id) => `/incomes/${id}`,
-  cashmove: (id) => `/cash-moves/${id}`,
-  arrival: (id) => `/arrivals/${id}`,
-  supplierpayment: (id) => `/supplier-payments/${id}`,
-  supplierreturn: (id) => `/supplier-returns/${id}`,
-  inventory: (id) => `/inventory/${id}`,
-  // Выпуск продукции (1.8.33): готовое снимается с полки, сырьё возвращается туда,
-  // откуда его брали. Выпущенное уже продали — сервер откажет, и это будет видно
-  production: (id) => `/production/${id}`,
-}
+// Удаляет только владелец: одно нажатие здесь может убрать день работы (смену с чеками).
 
 // Разделы для отбора — теми же словами, что в журнале
 const RAZDELY = [
@@ -53,12 +39,40 @@ const RAZDELY = [
   ['sklad', 'Склад'],
   ['production', 'Выпуск продукции'],
   ['shift', 'Смены кассы'],
+  ['debtpay', 'Погашения долга'],
+  ['deferred', 'Отложенные товары'],
   ['product', 'Товары'],
   ['supplier', 'Поставщики'],
   ['customer', 'Покупатели'],
   ['category', 'Категории'],
+  ['producttype', 'Виды товара'],
+  ['expensecategory', 'Статьи расхода'],
+  ['incomecategory', 'Статьи дохода'],
+  ['payservice', 'Приём оплаты'],
   ['user', 'Сотрудники'],
+  ['role', 'Роли'],
 ]
+
+// ── Что случится, если нажать «Удалить» ──
+// Владелец должен понимать это ДО нажатия, а не после: у документа удаление пересчитает
+// деньги и остатки, у правки справочника — вернёт прежние значения, у заведения — уберёт
+// заведённое. Берём из вида действия (kind: «product.update», «sale.create»)
+const DOKUMENTY = new Set([
+  'sale', 'return', 'arrival', 'expense', 'income', 'cashmove', 'supplierpayment', 'supplierreturn',
+  'inventory', 'production', 'writeoff', 'sklad', 'debtpay', 'shift',
+])
+
+function chtoBudet(row, t) {
+  if (DOKUMENTY.has(row.section)) {
+    return row.section === 'shift'
+      ? t('Смена удалится вместе со всем, что в ней: чеки, возвраты, расходы и движения денег. Товар вернётся на полку, деньги — в кассу.')
+      : t('Запись будет удалена, а суммы везде пересчитаны. Отменить это нельзя.')
+  }
+  const glagol = String(row.kind || '').split('.').pop()
+  if (glagol === 'create') return t('Заведённое будет удалено. Если на него уже ссылаются документы, программа откажет и скажет почему.')
+  if (glagol === 'delete') return t('Удалённая запись вернётся на место — такой, какой была.')
+  return t('Вернутся прежние значения — какими они были до этой правки.')
+}
 
 const dvuznak = (n) => String(n).padStart(2, '0')
 // Дата и время записи: «03.12.2026 14:05»
@@ -72,6 +86,7 @@ export default function ActivityPanel() {
   const t = useT()
   const toast = useToast()
   const dialog = useDialog()
+  const u = useAuth()
   const [rows, setRows] = useState([])
   const [more, setMore] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -129,28 +144,63 @@ export default function ActivityPanel() {
     }
   }
 
+  // Что лежит в смене — спрашиваем перед удалением: владелец должен видеть цену нажатия
+  async function soderzhimoeSmeny(row) {
+    if (row.section !== 'shift' || !row.docId) return ''
+    try {
+      const c = await api.get(`/activity/shift/${row.docId}`)
+      const chasti = []
+      if (c?.sales) chasti.push(`${t('чеков')}: ${c.sales}${c.salesTotal ? ` ${t('на')} ${money(c.salesTotal)}` : ''}`)
+      if (c?.returns) chasti.push(`${t('возвратов')}: ${c.returns}`)
+      if (c?.expenses) chasti.push(`${t('расходов')}: ${c.expenses}`)
+      if (c?.cashMoves) chasti.push(`${t('движений денег')}: ${c.cashMoves}`)
+      if (c?.debtPayments) chasti.push(`${t('погашений долга')}: ${c.debtPayments}`)
+      if (c?.supplierPayments) chasti.push(`${t('оплат поставщику')}: ${c.supplierPayments}`)
+      return chasti.length ? `${t('В смене')} — ${chasti.join(', ')}. ` : `${t('Смена пустая — в ней ничего нет.')} `
+    } catch {
+      return ''
+    }
+  }
+
   async function udalit(row) {
-    const put = UDALENIE[row.section]
-    if (!put || !row.docId) return
+    const vnutri = await soderzhimoeSmeny(row)
     const ok = await dialog.confirm({
       title: t('Удалить запись?'),
-      message: `${row.title}${row.amount ? ` — ${money(row.amount)}` : ''}. ${t('Запись будет удалена, а суммы везде пересчитаны. Отменить это нельзя.')}`,
+      message: `${row.title}${row.amount ? ` — ${money(row.amount)}` : ''}. ${vnutri}${chtoBudet(row, t)}`,
       danger: true,
       confirmText: t('Удалить'),
     })
     if (!ok) return
     setUdalyaem(row.id)
     try {
-      await api.del(put(row.docId))
+      await api.del(`/activity/${row.id}`)
       toast(t('Запись удалена, суммы пересчитаны'))
       await zagruzit()
     } catch (e) {
-      toast(e.message, 'err')
+      // Отменить не вышло: товар уже в чеках, запись сделана до обновления. Данные
+      // трогать нельзя, но саму строку владелец убрать вправе — предлагаем это сразу,
+      // вместе с причиной отказа
+      const ubrat = await dialog.confirm({
+        title: t('Отменить не получилось'),
+        message: `${e.message} ${t('Данные при этом не изменятся.')}`,
+        danger: true,
+        confirmText: t('Убрать строку'),
+      })
+      if (!ubrat) return setUdalyaem('')
+      try {
+        await api.del(`/activity/${row.id}?row=1`)
+        toast(t('Строка убрана из журнала'))
+        await zagruzit()
+      } catch (e2) {
+        toast(e2.message, 'err')
+      }
     } finally {
       setUdalyaem('')
     }
   }
 
+  // Удаляет только владелец (1.8.34): одно нажатие может убрать смену со всеми чеками
+  const vladelec = u?.role === 'founder'
   const pusto = !busy && rows.length === 0
   const nazvanie = useMemo(() => Object.fromEntries(RAZDELY.map(([k, v]) => [k, v])), [])
 
@@ -158,7 +208,8 @@ export default function ActivityPanel() {
     <div className="panel mt" data-testid="activity-panel">
       <h2><span className="h2-title"><span className="ic"><LuHistory size={17} /></span>{t('История активности')}</span></h2>
       <p style={{ fontSize: 14, color: 'var(--muted)', lineHeight: 1.7, marginBottom: 12 }}>
-        {t('Всё, что делали в магазине: продажи, приходы, расходы, деньги в кассе и правки справочников. Ошибочную запись можно удалить — суммы везде пересчитаются, а следов не останется.')}
+        {t('Всё, что делали в магазине и на кассах: продажи, приходы, расходы, деньги в кассе, смены и правки справочников. Любую запись можно удалить — суммы везде пересчитаются, а следов не останется.')}
+        {!vladelec && <div className="tag-cat" style={{ marginTop: 6 }}>{t('Удалять записи может только владелец.')}</div>}
       </p>
 
       <div className="row">
@@ -196,11 +247,19 @@ export default function ActivityPanel() {
             </thead>
             <tbody>
               {rows.map((r) => {
-                const mozhno = !!UDALENIE[r.section] && !!r.docId
+                const mozhno = vladelec
                 return (
                   <tr key={r.id} data-testid="activity-row">
                     <td data-label={t('Когда')} className="tag-cat">{kogda(r.at)}</td>
-                    <td data-label={t('Кто')}>{r.userName || '—'}</td>
+                    <td data-label={t('Кто')}>
+                      {r.userName || '—'}
+                      {/* Касса, с которой пришла операция (1.8.34). Пусто — сделано на сайте */}
+                      {r.device && (
+                        <div className="tag-cat" data-testid="activity-device">
+                          <LuMonitor size={12} /> {r.device}
+                        </div>
+                      )}
+                    </td>
                     <td data-label={t('Что сделали')}>
                       {r.title}
                       {nazvanie[r.section] && <div className="tag-cat">{t(nazvanie[r.section])}</div>}

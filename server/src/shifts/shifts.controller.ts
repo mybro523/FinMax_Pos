@@ -1,11 +1,13 @@
-import { Body, Controller, Get, Post } from '@nestjs/common'
+import { Body, Controller, Delete, Get, Param, Post } from '@nestjs/common'
 import { ShiftsService } from './shifts.service'
+import { DocsService } from '../activity/docs.service'
 import { CurrentUser, Perm } from '../auth/decorators'
+import { OWNER_ONLY } from '../auth/permissions'
 import { OpenShiftDto, CloseShiftDto } from './dto'
 
 @Controller('shifts')
 export class ShiftsController {
-  constructor(private readonly shifts: ShiftsService) {}
+  constructor(private readonly shifts: ShiftsService, private readonly docs: DocsService) {}
 
   @Get()
   findAll() {
@@ -23,5 +25,15 @@ export class ShiftsController {
   @Perm('shift.open')
   close(@Body() dto: CloseShiftDto, @CurrentUser() u: any) {
     return this.shifts.close({ role: u?.role, permissions: u?.permissions, tenantUserId: u?.tenantUserId ?? null })
+  }
+
+  // ── Удалить смену со всем, что в ней лежит (1.8.34) ──
+  // Чеки, возвраты, расходы, движения денег и погашения долгов уходят вместе с ней, каждый
+  // своим разделом: товар возвращается на полку, деньги в кассу, долги на место. Одно
+  // нажатие убирает день работы — поэтому только владелец
+  @Delete(':id')
+  @Perm(OWNER_ONLY)
+  remove(@Param('id') id: string) {
+    return this.docs.removeShift(id)
   }
 }

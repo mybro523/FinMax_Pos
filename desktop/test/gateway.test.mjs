@@ -2201,3 +2201,64 @@ test('кассир с правом прихода: поставщики без �
   assert.equal(t.srv.state.data.suppliers.find((s) => s.id === 'sup-1').debt, 530, 'долг прихода кассира не дошёл до сервера')
   assert.equal((await t.req('GET', '/products/nur/history')).status, 403)
 })
+
+// ── История активности: удаление любой записи (1.8.34) ──
+// Номера строк журнала у кассы и у сервера разные, поэтому «убрать запись» никогда не
+// уходит на сервер как есть: касса сама решает, чем эта запись отменяется, и просит
+// сервер по адресу документа — а свои строки снимает только после его согласия
+
+test('расход, убранный из истории: денег нет, записи нет — и всё это на кассе, без сервера', async (tt) => {
+  const t = await loggedIn()
+  tt.after(() => t.gw.close())
+  const e = await t.req('POST', '/expenses', { category: 'Аренда', amount: 1500, date: '2026-10-01' })
+  assert.equal(e.status, 201)
+  const z = (await t.req('GET', '/activity')).data.rows.find((r) => r.section === 'expense')
+  assert.ok(z, 'расход записан в историю')
+
+  t.srv.reset()
+  const out = await t.req('DELETE', '/activity/' + z.id)
+  assert.equal(out.status, 200, JSON.stringify(out.data))
+  assert.equal(local(t, "SELECT 1 AS x FROM docs WHERE kind = 'expense' AND sync <> 'deleted'").length, 0, 'расхода на кассе нет')
+  assert.equal((await t.req('GET', '/activity')).data.rows.filter((r) => r.section === 'expense').length, 0, 'и записи о нём нет')
+  assert.equal(t.srv.state.calls.filter((c) => c.route.startsWith('/activity')).length, 0, 'номер строки журнала кассы на сервер не уходил')
+})
+
+test('смену удаляет сервер: касса просит по адресу смены, а строки снимает только после согласия', async (tt) => {
+  const t = await loggedIn()
+  tt.after(() => t.gw.close())
+  const shift = local(t, 'SELECT id FROM docs WHERE kind = ?', 'shift')[0].id
+  const z = (await t.req('GET', '/activity')).data.rows.find((r) => r.section === 'shift')
+  assert.ok(z && z.docId === shift, 'смена записана в историю своим номером')
+
+  // Сервер отказал — история не меняется: иначе запись пропала бы, а смена осталась
+  t.srv.state.override = (method, route) => (method === 'DELETE' && route === '/shifts/' + shift ? { status: 403, body: { statusCode: 403, message: 'Недостаточно прав' } } : null)
+  const no = await t.req('DELETE', '/activity/' + z.id)
+  assert.equal(no.status, 403)
+  assert.ok(
+    (await t.req('GET', '/activity')).data.rows.some((r) => r.id === z.id),
+    'запись осталась',
+  )
+
+  // Сервер согласился — строки про эту смену снимаются
+  t.srv.reset()
+  t.srv.state.override = (method, route) => (method === 'DELETE' && route === '/shifts/' + shift ? { status: 200, body: { ok: true } } : null)
+  const yes = await t.req('DELETE', '/activity/' + z.id)
+  assert.equal(yes.status, 200)
+  assert.equal(t.srv.count('DELETE', '/shifts/' + shift), 1, 'просили удалить именно смену')
+  assert.equal(
+    (await t.req('GET', '/activity')).data.rows.filter((r) => r.docId === shift).length,
+    0,
+    'строк про удалённую смену не осталось',
+  )
+  t.srv.state.override = null
+})
+
+test('убрать запись истории может только владелец', async (tt) => {
+  const t = await loggedIn({ role: 'cashier', permissions: ['pos.sell', 'shift.open', 'activity.view'] })
+  tt.after(() => t.gw.close())
+  const z = (await t.req('GET', '/activity')).data.rows[0]
+  assert.ok(z, 'кассиру с правом история видна')
+  const out = await t.req('DELETE', '/activity/' + z.id)
+  assert.equal(out.status, 403)
+  assert.equal(out.data.message, 'Недостаточно прав')
+})

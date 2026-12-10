@@ -53,6 +53,8 @@ import { mark, sinceOf } from './cursor'
 import { applyEdit, EDIT_TYPES, EditKit, loadAliases, rewriteAliases } from './edits'
 import { applyTeam, TEAM_TYPES, TeamKit, teamFor, teamMemoForget } from './team'
 import { AdminDbService } from '../admin/admin-db.service'
+import { ActivityService } from '../activity/activity.service'
+import { describeOp, DOC_SECTIONS, opSectionOf } from '../activity/describe'
 import { RolesService } from '../roles/roles.service'
 import { same, stamp, stampsOfRows } from '../common/stamps'
 
@@ -317,6 +319,7 @@ export class SyncService {
 
   constructor(
     private prisma: PrismaService,
+    private activity: ActivityService,
     private accounts: AccountCache,
     private auth: AuthService,
     private events: EventsGateway,
@@ -331,12 +334,14 @@ export class SyncService {
 
   // ── Принять пачку операций ──
   async push(dto: PushDto, user: SyncUser, key?: string): Promise<{ results: OpResult[] }> {
-    await this.touchDevice(dto.deviceId, user, dto.appVersion, key)
+    // Имя кассы («Касса 2») нужно истории активности: по нему владелец видит, откуда
+    // пришла операция. Запись устройства всё равно обновляется на каждом обмене
+    const device = await this.touchDevice(dto.deviceId, user, dto.appVersion, key)
 
     const results: OpResult[] = []
     const touched = new Set<string>()
     for (const op of dto.ops) {
-      const r = await this.applyOne(op, dto.deviceId, user, touched)
+      const r = await this.applyOne(op, dto.deviceId, user, touched, device?.name || null)
       results.push(r)
       // Порядок важен: возврат не может лечь раньше своего чека. Не вышло с одной —
       // дальше не идём, касса пришлёт остаток пачки ещё раз
@@ -361,7 +366,7 @@ export class SyncService {
   }
 
   // touched — разделы, которые после этой операции устарели у сайта и других касс
-  private async applyOne(op: PushOpDto, deviceId: string, user: SyncUser, touched: Set<string>): Promise<OpResult> {
+  private async applyOne(op: PushOpDto, deviceId: string, user: SyncUser, touched: Set<string>, deviceName: string | null = null): Promise<OpResult> {
     // Уже принимали? Отвечаем тем же, чем в первый раз
     const seen = await this.prisma.syncOp.findUnique({ where: { id: op.id } })
     if (seen) return this.replay(seen)
@@ -380,12 +385,14 @@ export class SyncService {
     // иначе кассир записал бы свою недостачу на соседа — или списание на владельца.
     // Выключенные модули (1.8.1) — у магазина, а не у человека: у соседа по магазину те же
     const modulesOff: string[] = user.modulesOff || []
+    let performerName = user.name || ''
     let performer = { accountId: user.sub, role: user.role, tenantUserId: user.tenantUserId ?? null, permissions: user.permissions || [], modulesOff }
     if (op.accountId && op.accountId !== user.sub) {
       if (user.role !== 'founder') {
         return this.reject(op, deviceId, user, createdAt, 'Операцию другого сотрудника может отправить только он сам или владелец')
       }
       const acc: any = await this.accounts.get(op.accountId)
+      if (acc?.name) performerName = String(acc.name)
       performer =
         acc && acc.pharmacyId === user.pharmacyId
           ? { accountId: acc.id, role: acc.role, tenantUserId: acc.tenantUserId ?? null, permissions: permissionsOf(acc, modulesOff), modulesOff }
@@ -407,6 +414,9 @@ export class SyncService {
     }
 
     const ctx: Ctx = { deviceId, tenantUserId: performer.tenantUserId, flagged: false, extra: new Set(), actor: performer, pharmacyId: user.pharmacyId ?? null }
+    // Снимок «как было» для правки справочника с кассы (1.8.34): после применения прежних
+    // значений уже не узнать, а отменять ошибочную правку владелец будет из журнала
+    const before = await this.snimokOp(type, op.payload)
     try {
       const work = async (tx: Tx) => {
         // Первым делом — номер операции. Если она уже принята (или принимается
@@ -430,6 +440,7 @@ export class SyncService {
       ;(TOUCHES[type] || []).forEach((k) => touched.add(k))
       ctx.extra.forEach((k) => touched.add(k))
       if (ctx.flagged) touched.add('discrepancies')
+      await this.vZhurnal(type, op.payload, docId ?? null, performer.tenantUserId, performerName, deviceName, createdAt, before)
       return { id: op.id, status: 'ok', docId: docId ?? null }
     } catch (e: any) {
       // Отказ по существу — запоминаем, чтобы повтор получил тот же ответ
@@ -452,6 +463,57 @@ export class SyncService {
       // Всё остальное — беда не в операции, а в сервере или базе. Пусть пришлют ещё раз
       this.log.error(`операция ${op.id} (${type}) не записалась: ${e?.code || ''} ${e?.message || e}`)
       return { id: op.id, status: 'retry', error: 'Сервер не смог записать операцию. Она будет отправлена повторно.' }
+    }
+  }
+
+  // ── Операция кассы в историю активности (1.8.34) ──
+  //
+  // До 1.8.34 журнал видел только работу через сайт: обмен с кассами (/sync) перехватчик
+  // намеренно пропускает — у пачки операций один путь на всех. Из-за этого у магазина,
+  // который работает на кассах с Windows, история была почти пустой: ни чеков, ни приходов.
+  // Теперь каждая принятая операция ложится своей строкой, с именем кассира и кассы.
+  //
+  // Удаление документа кассой — не строка «удалено», а снятие строк про этот документ:
+  // то же правило, что и на сайте (следов не остаётся нигде).
+  //
+  // Журнал вспомогательный: его сбой не должен отменять принятую операцию
+  private async vZhurnal(
+    type: string,
+    payload: any,
+    docId: string | null,
+    tenantUserId: string | null,
+    userName: string,
+    deviceName: string | null,
+    at: Date,
+    before: unknown = null,
+  ) {
+    try {
+      const z = describeOp(type, payload, docId)
+      if (!z) return
+      if (z.doc && z.docId && String(type).endsWith('.delete')) {
+        await this.activity.dropDoc(z.docId)
+        return
+      }
+      await this.activity.log(z, { id: tenantUserId, name: userName }, { device: deviceName, at, before })
+    } catch {
+      /* журнал не важнее принятой операции */
+    }
+  }
+
+  // ── Как запись выглядела до правки с кассы (1.8.34) ──
+  // Нужен только справочникам (товар, категория, поставщик) и только у правки и удаления:
+  // документы удаляются целиком своим разделом, а заведённое отменяется удалением.
+  // Своя ошибка снимка не должна мешать операции: без снимка владелец просто уберёт строку
+  private async snimokOp(type: string, payload: any): Promise<unknown> {
+    const section = opSectionOf(type)
+    if (!section || DOC_SECTIONS.has(section)) return null
+    if (!type.endsWith('.update') && !type.endsWith('.delete')) return null
+    const id = typeof payload?.id === 'string' ? payload.id : null
+    if (!id) return null
+    try {
+      return await this.activity.snapshot(section, id)
+    } catch {
+      return null
     }
   }
 

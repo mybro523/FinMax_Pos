@@ -41,11 +41,11 @@ test('продажа: номер берётся из вложенного док
   assert.equal(z.amount, 250)
 })
 
-test('правка справочника — без документа: удалять там нечего', () => {
+test('правка справочника: документа нет, но номер записи храним — по нему отменяют правку', () => {
   const z = opisat('PATCH', '/products/par1', { price: 10 }, { id: 'par1', name: 'Парацетамол' })
   assert.equal(z.section, 'product')
   assert.equal(z.doc, false)
-  assert.equal(z.docId, null)
+  assert.equal(z.docId, 'par1')
 })
 
 test('поставщики из Excel: в журнале видно число — как на сервере', () => {

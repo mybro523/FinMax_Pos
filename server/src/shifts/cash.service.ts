@@ -4,7 +4,7 @@ import { PrismaService } from '../prisma/prisma.service'
 import { D } from '../common/money'
 import { TX } from '../common/tx'
 import { periodFilter, PeriodQuery, MAX_ROWS } from '../common/period'
-import { setCashMoves } from './totals'
+import { recountClosedShift, setCashMoves } from './totals'
 import { cashSources, lockShift, NO_OPEN_SHIFT_CASH, openShiftFor, SHIFT_CLOSED_CASH } from './till'
 import { CashMoveDto } from './dto'
 import { hasPerm } from '../auth/permissions'
@@ -63,9 +63,9 @@ export class CashService {
       })
   }
 
-  async remove(id: string) {
+  async remove(id: string, force = false) {
     await this.prisma.$transaction(async (tx) => {
-      if (!(await removeCashMoveIn(tx, id))) throw new NotFoundException('Операция не найдена')
+      if (!(await removeCashMoveIn(tx, id, { force }))) throw new NotFoundException('Операция не найдена')
     }, TX)
     return { ok: true }
   }
@@ -73,12 +73,16 @@ export class CashService {
 
 // ── Отменить внесение или изъятие ──
 // Общая часть для сайта и для отмены на кассе без связи (sync). Записи уже нет — false
-export async function removeCashMoveIn(tx: Prisma.TransactionClient, id: string): Promise<boolean> {
+// force (1.8.34) — удаление идёт из истории активности, и его делает владелец. Запрет
+// «смена уже закрыта» для него снимается: он как раз и убирает ошибку задним числом, а
+// итоги закрытой смены пересчитываются следом, чтобы касса сошлась.
+export async function removeCashMoveIn(tx: Prisma.TransactionClient, id: string, opts: { force?: boolean } = {}): Promise<boolean> {
   const move = await tx.cashMove.findUnique({ where: { id } })
   if (!move) return false
   const shift = await lockShift(tx, move.shiftId)
-  if (shift?.closedAt) throw new BadRequestException(SHIFT_CLOSED_CASH)
+  if (shift?.closedAt && !opts.force) throw new BadRequestException(SHIFT_CLOSED_CASH)
   await tx.cashMove.delete({ where: { id } })
   await setCashMoves(tx, move.shiftId)
+  await recountClosedShift(tx, move.shiftId)
   return true
 }

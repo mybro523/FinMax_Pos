@@ -5,7 +5,7 @@ import { D } from '../common/money'
 import { TX } from '../common/tx'
 import { periodFilter, PeriodQuery, MAX_ROWS } from '../common/period'
 import { dayKeyTj, storableDate } from '../common/time'
-import { setExpenseCash } from '../shifts/totals'
+import { recountClosedShift, setExpenseCash } from '../shifts/totals'
 import { withDeviceNames } from '../shifts/shifts.service'
 import { lockShift, NO_OPEN_SHIFT, openShiftFor, SHIFT_CLOSED } from '../shifts/till'
 import { changedFields, forgetStamps, stamp } from '../common/stamps'
@@ -204,6 +204,8 @@ export class ExpensesService {
       await tx.expense.delete({ where: { id } })
       await forgetStamps(tx, 'Expense', id)
       if (expense.fromCash && expense.shiftId) await setExpenseCash(tx, expense.shiftId)
+      // Закрытая смена помнит свои итоги — пересчитываем их без этого расхода (1.8.34)
+      await recountClosedShift(tx, expense.shiftId)
     }, TX)
     return { ok: true }
   }

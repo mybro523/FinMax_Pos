@@ -279,7 +279,9 @@ export default function Settings() {
           ))}
         </nav>
 
-        <div ref={bodyRef} className="set-body">
+        {/* История активности — таблица: ей нужна вся ширина, иначе каждая строка
+            переносится в четыре (1.8.34). Остальным разделам две колонки к лицу */}
+        <div ref={bodyRef} className={'set-body' + (active === 'istoriya' ? ' set-body-wide' : '')}>
           {active === 'shrift' && <ShriftPanel />}
           {active === 'istoriya' && can('activity.view') && <ActivityPanel />}
           {active === 'profil' && (

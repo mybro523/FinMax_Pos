@@ -6,6 +6,7 @@ import { TX } from '../common/tx'
 import { periodFilter, PeriodQuery, MAX_ROWS } from '../common/period'
 import { CreateCustomerDto } from './dto'
 import { WEB_SHIFT } from '../shifts/shifts.service'
+import { recountClosedShift } from '../shifts/totals'
 
 @Injectable()
 export class CustomersService {
@@ -56,10 +57,30 @@ export class CustomersService {
       if (r.count !== 1) throw new BadRequestException('Долг изменился, обновите данные и повторите')
 
       const openShift = await tx.shift.findFirst({ where: WEB_SHIFT, select: { id: true } })
-      await tx.debtPayment.create({ data: { customerId: id, amount: pay, shiftId: openShift?.id ?? null } })
+      const payment = await tx.debtPayment.create({ data: { customerId: id, amount: pay, shiftId: openShift?.id ?? null } })
 
-      return tx.customer.findUnique({ where: { id } })
+      // paymentId — для истории активности (1.8.34): по нему погашение потом удаляют.
+      // Отвечаем, как и раньше, покупателем: его показывает страница долгов
+      const customer = await tx.customer.findUnique({ where: { id } })
+      return { ...customer, paymentId: payment.id }
     }, TX)
+  }
+
+  // ── Удаление погашения долга (1.8.34) ──
+  // Деньги взяли по ошибке или не с того покупателя. Откат: долг возвращается на место,
+  // запись о погашении уходит, а закрытая смена пересчитывается — иначе в её кассе
+  // остались бы деньги, которых не было.
+  async removePayment(id: string) {
+    await this.prisma.$transaction(async (tx) => {
+      const pay = await tx.debtPayment.findUnique({ where: { id } })
+      if (!pay) throw new NotFoundException('Погашение не найдено')
+      await tx.debtPayment.delete({ where: { id } })
+      if (pay.customerId) {
+        await tx.customer.updateMany({ where: { id: pay.customerId }, data: { debt: { increment: pay.amount } } })
+      }
+      await recountClosedShift(tx, pay.shiftId)
+    }, TX)
+    return { ok: true, id }
   }
 
   private async ensure(id: string) {

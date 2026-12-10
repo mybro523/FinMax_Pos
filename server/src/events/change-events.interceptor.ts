@@ -1,9 +1,9 @@
 import { CallHandler, ExecutionContext, Injectable, NestInterceptor } from '@nestjs/common'
-import { Observable } from 'rxjs'
-import { tap } from 'rxjs/operators'
+import { from, Observable } from 'rxjs'
+import { switchMap, tap } from 'rxjs/operators'
 import { EventsGateway } from './events.gateway'
 import { ActivityService } from '../activity/activity.service'
-import { describe } from '../activity/describe'
+import { describe, idIzPuti, pathOf, razdelOf } from '../activity/describe'
 
 // ── Кто кого задевает ──
 // Одна операция меняет сразу несколько разделов: продажа — это и чек, и остаток
@@ -81,6 +81,35 @@ export class ChangeEventsInterceptor implements NestInterceptor {
     if (!keys.length && !pishet) return next.handle()
     // Оповещаем и записываем только после успешной записи: если операция упала,
     // на других устройствах ничего не изменилось и в журнале ей не место
+    //
+    // ── Снимок «как было» (1.8.34) ──
+    // Правка справочника (цена товара, имя поставщика) и его удаление — единственное, что
+    // нельзя восстановить по самому запросу: прежние значения пропадут вместе с ответом.
+    // Поэтому снимаем их ДО обработчика — по ним владелец потом отменит ошибочную правку.
+    // Документы так не снимаем: их удаляют целиком, своим разделом, с пересчётом
+    const snimok = this.nuzhenSnimok(method, url) ? from(this.snimok(url)) : null
+    return snimok
+      ? snimok.pipe(switchMap((before) => this.posle(next, req, method, url, keys, before)))
+      : this.posle(next, req, method, url, keys, null)
+  }
+
+  // Нужен ли снимок: правка или удаление записи справочника
+  private nuzhenSnimok(method: string, url: string): boolean {
+    if (method !== 'PUT' && method !== 'PATCH' && method !== 'DELETE') return false
+    const razdel = razdelOf(pathOf(url))
+    return !!razdel && !razdel.doc
+  }
+
+  private async snimok(url: string): Promise<unknown> {
+    const path = pathOf(url)
+    const razdel = razdelOf(path)
+    if (!razdel) return null
+    return this.activity.snapshot(razdel.section, idIzPuti(path))
+  }
+
+  private posle(next: CallHandler, req: any, method: string, url: string, keys: string[], before: unknown): Observable<any> {
+    // Записывает ли запрос хоть что-то: чтение ни разделы не устаревает, ни в журнал не идёт
+    const pishet = method !== 'GET'
     return next.handle().pipe(
       tap((result) => {
         if (keys.length) {
@@ -97,7 +126,7 @@ export class ChangeEventsInterceptor implements NestInterceptor {
         const z = describe(method, url, req?.body, result)
         if (!z) return
         if (method === 'DELETE' && z.doc && z.docId) void this.activity.dropDoc(z.docId)
-        else void this.activity.log(z, { id: req?.user?.tenantUserId || null, name: req?.user?.name || '' })
+        else void this.activity.log(z, { id: req?.user?.tenantUserId || null, name: req?.user?.name || '' }, { before })
       }),
     )
   }

@@ -14,7 +14,7 @@ const test = require('node:test')
 const assert = require('node:assert/strict')
 const { Prisma } = require('@prisma/client')
 
-const { planTake, unitsText, skladToShopIn, skladEditIn } = require('../dist/sklad/sklad.service')
+const { planTake, unitsText, skladToShopIn, skladEditIn, skladMoveDeleteIn } = require('../dist/sklad/sklad.service')
 const { parseSkladToShop, parseSkladEdit, parseArrival, OP_TYPES, Reject } = require('../dist/sync/payload')
 const { OP_PERMISSIONS, ALL_PERMISSIONS, ROLE_PRESETS } = require('../dist/auth/permissions')
 const { collectionsFor } = require('../dist/events/change-events.interceptor')
@@ -90,6 +90,9 @@ function fakeDb({ products = [], batches = [], sklad = [] } = {}) {
         const m = { id: data.id || nid('m'), ...data, user: null }
         db.moves.push(m)
         return m
+      },
+      delete: async ({ where }) => {
+        db.moves = db.moves.filter((m) => m.id !== where.id)
       },
     },
   }
@@ -247,4 +250,63 @@ test('после записи склада сайт перечитывает с�
   assert.deepEqual(collectionsFor('POST', '/api/sklad/edit'), ['skladBatches', 'skladMoves', 'products'])
   assert.ok(collectionsFor('POST', '/api/arrivals').includes('skladBatches'))
   assert.deepEqual(collectionsFor('GET', '/api/sklad'), [])
+})
+
+// ── Удаление складского документа из истории активности (1.8.34) ──
+// Владелец убирает ошибочный перенос или правку остатка. Откат зеркальный: что документ
+// сделал, то и отменяется — иначе «точные цифры», ради которых всё это и делается,
+// разошлись бы ровно на этот документ
+
+test('ошибочный перенос в магазин удалили: товар ушёл с полки и вернулся на склад', async () => {
+  const { db, tx } = fakeDb({
+    products: [{ id: 'p1', name: 'Мука', unitsPerPack: 10, stock: 1, looseUnits: 0, cost: D(100) }],
+    batches: [{ productId: 'p1', units: 10, cost: D(100), expiryDate: null }],
+    sklad: [{ productId: 'p1', units: 20, cost: D(120), expiryDate: day('2026-12-01') }],
+  })
+  const move = await skladToShopIn(tx, { items: [{ productId: 'p1', units: 20 }] }, 'u1')
+  assert.equal(shopUnits(db, 'p1'), 30)
+  assert.equal(skladUnits(db, 'p1'), 0)
+
+  await skladMoveDeleteIn(tx, move.id)
+  assert.equal(shopUnits(db, 'p1'), 10, 'в магазине снова только то, что было до переноса')
+  assert.equal(skladUnits(db, 'p1'), 20, 'перенесённое вернулось на склад')
+  assert.equal(db.sklad[0].cost.toString(), '120', 'и закупочной ценой той же партии')
+  assert.equal(db.moves.length, 0, 'самого документа больше нет')
+})
+
+test('перенесённое уже продали — удалять перенос нельзя: остаток ушёл бы в минус', async () => {
+  const { db, tx } = fakeDb({
+    products: [{ id: 'p1', name: 'Мука', unitsPerPack: 1, stock: 0, looseUnits: 0, cost: D(100) }],
+    batches: [],
+    sklad: [{ productId: 'p1', units: 5, cost: D(120), expiryDate: null }],
+  })
+  const move = await skladToShopIn(tx, { items: [{ productId: 'p1', units: 5 }] }, 'u1')
+  // Всё перенесённое продали
+  db.batches = []
+  db.products[0].stock = 0
+  await assert.rejects(() => skladMoveDeleteIn(tx, move.id), /Мука|не хватает|остат/i)
+  assert.equal(db.moves.length, 1, 'документ остался на месте — откат не состоялся')
+})
+
+test('правку остатка склада отменили: прибавку сняли, убавку вернули', async () => {
+  const { db, tx } = fakeDb({
+    products: [{ id: 'p1', name: 'Мука', unitsPerPack: 1, cost: D(100) }],
+    sklad: [{ productId: 'p1', units: 10, cost: D(100), expiryDate: null }],
+  })
+  // Было 10, стало 14 — прибавка на 4
+  const plus = await skladEditIn(tx, { productId: 'p1', units: 14 }, 'u1')
+  assert.equal(skladUnits(db, 'p1'), 14)
+  await skladMoveDeleteIn(tx, plus.id)
+  assert.equal(skladUnits(db, 'p1'), 10, 'прибавка снята')
+
+  // Было 10, стало 3 — убавка на 7
+  const minus = await skladEditIn(tx, { productId: 'p1', units: 3 }, 'u1')
+  assert.equal(skladUnits(db, 'p1'), 3)
+  await skladMoveDeleteIn(tx, minus.id)
+  assert.equal(skladUnits(db, 'p1'), 10, 'убавка возвращена')
+})
+
+test('документа склада нет — отказ, а не тихое «удалили»', async () => {
+  const { tx } = fakeDb({})
+  await assert.rejects(() => skladMoveDeleteIn(tx, 'net-takogo'), /не найден/i)
 })

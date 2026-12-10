@@ -13,6 +13,7 @@
 //   • удачное удаление документа — не строка «удалено», а СНЯТИЕ всех строк про этот
 //     документ. После удаления следов не остаётся ни в деньгах, ни здесь.
 // У правок справочников документа нет: их видно, но удалять нечего.
+import { recipeOf } from './catalog.mjs'
 import { newId, q } from './db.mjs'
 
 // Путь раздела → как он называется и есть ли у него документ.
@@ -26,6 +27,10 @@ const RAZDELY = [
   [/^\/pay-services/, 'payservice', 'Приём оплаты', false],
   [/^\/cash-moves/, 'cashmove', 'Деньги в кассе', true],
   [/^\/shifts\/cash/, 'cashmove', 'Деньги в кассе', true],
+  // Погашение долга покупателя — свой раздел, со своим документом (1.8.34): прежде
+  // оно попадало в журнал как «Покупатель — заведено» и не удалялось вовсе
+  [/^\/customers\/[^/]+\/pay$/, 'debtpay', 'Погашение долга', true],
+  [/^\/payments/, 'debtpay', 'Погашение долга', true],
   [/^\/sales/, 'sale', 'Продажа', true],
   [/^\/returns/, 'return', 'Возврат покупателю', true],
   [/^\/arrivals/, 'arrival', 'Поступление товара', true],
@@ -131,7 +136,10 @@ export function opisat(method, route, body, data) {
     kind: `${section}.${glagol}`,
     title: skolko === null ? `${imya ? `${label} «${imya}»` : label} — ${SLOVO[glagol]}` : `${label} — заведено ${skolko}`,
     amount: summaOf(body, data),
-    docId: doc ? docIdOf(route, data) : null,
+    // Номер записи храним всегда (1.8.34): у документа по нему удаляют, у справочника —
+    // отменяют правку. Погашение долга приходит в ответе номером погашения: сам ответ —
+    // карточка покупателя, и её номер за документ принимать нельзя
+    docId: section === 'debtpay' ? stroka(data?.paymentId) || null : docIdOf(route, data),
     doc,
   }
 }
@@ -146,15 +154,16 @@ export function dropDoc(db, docId) {
   }
 }
 
-// Записать действие. Журнал вспомогательный: его сбой не должен ронять продажу
-export function logActivity(db, { method, route, body, data, user, now, log } = {}) {
+// Записать действие. Журнал вспомогательный: его сбой не должен ронять продажу.
+// before (1.8.34) — снимок записи справочника ДО правки: по нему владелец её отменяет
+export function logActivity(db, { method, route, body, data, user, now, log, before } = {}) {
   try {
     const z = opisat(method, route, body, data)
     if (!z) return
     if (String(method).toUpperCase() === 'DELETE' && z.doc && z.docId) return dropDoc(db, z.docId)
     q(
       db,
-      'INSERT INTO activity (id, at, userId, userName, kind, section, docId, title, amount) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      'INSERT INTO activity (id, at, userId, userName, kind, section, docId, title, amount, before) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
     ).run(
       newId(),
       new Date(now ?? Date.now()).toISOString(),
@@ -165,10 +174,72 @@ export function logActivity(db, { method, route, body, data, user, now, log } = 
       z.docId,
       z.title,
       z.amount === null ? null : String(z.amount),
+      before === undefined || before === null ? null : JSON.stringify(before),
     )
   } catch (e) {
     log?.error?.('история активности: запись не удалась', e)
   }
+}
+
+// ── Отмена действия (1.8.34) ──
+//
+// Раздел журнала → таблица справочника кассы. По ней снимается «как было» перед правкой
+// и по ней же прежние значения возвращаются при отмене. Разделы документов сюда не входят:
+// их удаляют целиком, своим разделом, с пересчётом остатков и денег
+export const REF_TABLES = {
+  product: 'products',
+  category: 'categories',
+  producttype: 'product_types',
+  payservice: 'pay_services',
+  expensecategory: 'expense_categories',
+  incomecategory: 'income_categories',
+  supplier: 'suppliers',
+  customer: 'customers',
+  deferred: 'deferred',
+}
+
+// Разделы, у которых есть документ (их удаление — дело самого раздела)
+export const DOC_SECTIONS = new Set(RAZDELY.filter(([, , , doc]) => doc).map(([, section]) => section))
+
+// Снимок записи справочника ДО правки. Делается в шлюзе, до обработчика: иначе прежние
+// значения пропадут вместе с ответом, и отменять ошибочную правку будет нечем
+export function snapshotRef(db, method, route) {
+  const m = String(method || '').toUpperCase()
+  if (m !== 'PUT' && m !== 'PATCH' && m !== 'DELETE') return null
+  const hit = RAZDELY.find(([re]) => re.test(String(route || '')))
+  if (!hit) return null
+  const [, section, , doc] = hit
+  if (doc) return null
+  const tbl = REF_TABLES[section]
+  const id = idIzPuti(route)
+  if (!tbl || !id) return null
+  try {
+    const row = q(db, `SELECT * FROM ${tbl} WHERE id = ?`).get(id) ?? null
+    // Техкарта товара (1.8.33) лежит отдельной таблицей: без неё отмена правки вернула бы
+    // цену, но не состав. Как на сервере — там снимок тоже берётся вместе с составом
+    return row && section === 'product' ? { ...row, recipe: recipeOf(db, id) } : row
+  } catch {
+    return null
+  }
+}
+
+// Строка журнала по номеру — для отмены действия
+export function activityRow(db, id) {
+  const r = q(db, 'SELECT id, at, userId, userName, kind, section, docId, title, amount, before FROM activity WHERE id = ?').get(id)
+  if (!r) return null
+  let before = null
+  try {
+    before = r.before ? JSON.parse(r.before) : null
+  } catch {
+    before = null
+  }
+  return { ...r, amount: r.amount === null ? null : Number(r.amount), before }
+}
+
+// Убрать одну строку журнала, не трогая данные: так убирают записи, которые отменить нечем
+export function dropActivityRow(db, id) {
+  q(db, 'DELETE FROM activity WHERE id = ?').run(id)
+  return { ok: true, id }
 }
 
 // Сколько строк отдаём за раз

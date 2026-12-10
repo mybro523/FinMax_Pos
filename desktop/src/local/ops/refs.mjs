@@ -27,6 +27,9 @@ export const INCOME_CATEGORY_EXISTS = 'Такая статья доходов у
 
 const at = (now) => new Date(now).toISOString()
 
+// opts.id у «завести» (1.8.34) — завести с ПРЕЖНИМ номером: так история активности
+// возвращает на место запись, удалённую по ошибке
+
 // Название из запроса: текст, не пустой, не длиннее max — как у сервера
 function nameOf(dto, max, emptyText) {
   const c = checker()
@@ -40,14 +43,14 @@ function nameOf(dto, max, emptyText) {
 
 // ════════════════════════ Категории ════════════════════════
 
-export function createCategory(ctx, raw) {
+export function createCategory(ctx, raw, opts) {
   const { db, now } = ctx
   const dto = bodyOf(raw)
   const name = nameOf(dto, 40, 'Укажите название категории')
   const noExpiry = dto.noExpiry === true
   return inTx(db, () => {
     if (q(db, 'SELECT 1 FROM categories WHERE name = ?').get(name)) throw bad(CATEGORY_EXISTS)
-    const id = newId()
+    const id = opts?.id || newId()
     const opId = newId()
     const createdAt = at(now)
     recordEdit(db, { opId, tbl: 'categories', rowId: id, action: 'put', data: { row: { ord: 0, name, noExpiry: noExpiry ? 1 : 0, createdAt } }, now })
@@ -115,14 +118,14 @@ const view = (c) => ({ id: c.id, name: c.name, noExpiry: !!c.noExpiry, createdAt
 
 // ════════════════════════ Типы товаров ════════════════════════
 
-export function createProductType(ctx, raw) {
+export function createProductType(ctx, raw, opts) {
   const { db, now } = ctx
   const dto = bodyOf(raw)
   const name = nameOf(dto, 40, 'Укажите название типа товара')
   const analogs = dto.analogs === true
   return inTx(db, () => {
     if (q(db, 'SELECT 1 FROM product_types WHERE name = ?').get(name)) throw bad(TYPE_EXISTS)
-    const id = newId()
+    const id = opts?.id || newId()
     const opId = newId()
     const createdAt = at(now)
     recordEdit(db, { opId, tbl: 'product_types', rowId: id, action: 'put', data: { row: { name, analogs: analogs ? 1 : 0, createdAt } }, now })
@@ -184,12 +187,12 @@ export function deleteProductType(ctx, id) {
 // ════════════════════════ Сервисы перевода и статьи ════════════════════════
 // Только завести и убрать — как на сайте
 
-export function createPayService(ctx, raw) {
+export function createPayService(ctx, raw, opts) {
   const { db, now } = ctx
   const name = nameOf(bodyOf(raw), 40, 'Укажите название сервиса')
   return inTx(db, () => {
     if (q(db, 'SELECT 1 FROM pay_services WHERE name = ?').get(name)) throw bad(PAY_SERVICE_EXISTS)
-    const id = newId()
+    const id = opts?.id || newId()
     const opId = newId()
     const createdAt = at(now)
     const ord = (q(db, 'SELECT COALESCE(MAX(ord), 0) AS m FROM pay_services').get().m || 0) + 1
@@ -209,13 +212,13 @@ const NAMED = {
 }
 
 // Статья расходов или доходов
-export function createArticle(ctx, which, raw) {
+export function createArticle(ctx, which, raw, opts) {
   const { db, now } = ctx
   const spec = NAMED[which]
   const name = nameOf(bodyOf(raw), 60, spec.empty)
   return inTx(db, () => {
     if (q(db, `SELECT 1 FROM ${spec.tbl} WHERE name = ?`).get(name)) throw bad(spec.exists)
-    const id = newId()
+    const id = opts?.id || newId()
     const opId = newId()
     const createdAt = at(now)
     recordEdit(db, { opId, tbl: spec.tbl, rowId: id, action: 'put', data: { row: { name, createdAt } }, now })

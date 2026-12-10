@@ -5,7 +5,7 @@ import { D } from '../common/money'
 import { addUnits, consumeUnits, lockProducts, uppOf } from '../common/stock'
 import { lineUpp, oldLineOnSack, OLD_WINDOW_SACK } from '../common/piece'
 import { openShiftFor } from '../shifts/till'
-import { setSupplierRefund } from '../shifts/totals'
+import { recountClosedShift, setSupplierRefund } from '../shifts/totals'
 import { TX } from '../common/tx'
 import { periodFilter, PeriodQuery, MAX_ROWS } from '../common/period'
 import { lockSupplier } from '../suppliers/suppliers.service'
@@ -104,9 +104,9 @@ export class SupplierReturnsService {
   // Товар возвращается в те же партии, долг поставщику — назад, деньги в кассе — назад.
   // Деньги, положенные в кассу уже закрытой смены, вошли в её отчёт: такой возврат не
   // удаляется (то же правило, что у оплаты поставщику из кассы)
-  async remove(id: string) {
+  async remove(id: string, force = false) {
     return this.prisma.$transaction(async (tx) => {
-      if (!(await removeSupplierReturnIn(tx, id))) throw new NotFoundException('Возврат не найден')
+      if (!(await removeSupplierReturnIn(tx, id, { force }))) throw new NotFoundException('Возврат не найден')
       return { ok: true }
     }, TX)
   }
@@ -115,7 +115,10 @@ export class SupplierReturnsService {
 // ── Удалить возврат поставщику ──
 // Общая часть для сайта и для удаления, сделанного на кассе без связи (sync). Возврата
 // уже нет — false
-export async function removeSupplierReturnIn(tx: Tx, id: string): Promise<boolean> {
+// force (1.8.34) — удаление идёт из истории активности, и его делает владелец. Запрет
+// «смена уже закрыта» для него снимается: он как раз и убирает ошибку задним числом, а
+// итоги закрытой смены пересчитываются следом, чтобы касса сошлась.
+export async function removeSupplierReturnIn(tx: Tx, id: string, opts: { force?: boolean } = {}): Promise<boolean> {
   const ret = await tx.supplierReturn.findUnique({ where: { id }, include: { items: true } })
   if (!ret) return false
   // Замки — в том же порядке, что у продажи: товары, затем смена, затем поставщик. В
@@ -124,7 +127,7 @@ export async function removeSupplierReturnIn(tx: Tx, id: string): Promise<boolea
   if (ret.refund === 'cash' && ret.shiftId) {
     // Под замком, как у оплат: закрытие, идущее в ту же секунду, ждёт нас
     const rows = await tx.$queryRaw<{ closedAt: Date | null }[]>`SELECT "closedAt" FROM "Shift" WHERE "id" = ${ret.shiftId} FOR UPDATE`
-    if (rows[0]?.closedAt) throw new BadRequestException(CLOSED_SHIFT_REFUND)
+    if (rows[0]?.closedAt && !opts.force) throw new BadRequestException(CLOSED_SHIFT_REFUND)
   }
   await restoreItems(tx, ret.items)
   if (ret.refund === 'debt' && ret.supplierId && (await lockSupplier(tx, ret.supplierId))) {

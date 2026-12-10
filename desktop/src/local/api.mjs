@@ -14,6 +14,7 @@
 // вовсе (сотрудники, пересчёт остатков, резервная копия), уходит на сервер.
 import { hasPerm } from './accounts.mjs'
 import { listActivity } from './activity.mjs'
+import { undoActivity } from './ops/activityundo.mjs'
 import { deleteReturn, deleteSale } from './ops/docdelete.mjs'
 import { cleanModulesOff } from './moduli.mjs'
 import { categoriesList, productTypesList, customersList, deferredList, productByBarcode, productsList, productView1 } from './catalog.mjs'
@@ -166,6 +167,9 @@ const ROUTES = [
   // История активности (1.8.26): журнал всего, что делали на этой кассе. Право то же, что
   // открывает раздел в настройках, — по умолчанию оно только у владельца
   ['GET', /^\/activity$/, perm(['activity.view'], (ctx) => listActivity(ctx.db, ctx.query))],
+  // Удалить любую запись истории (1.8.34) — только владелец, как на сервере. Номер здесь —
+  // строки журнала этой кассы: у сервера свои номера, и пересылать их нельзя (ops/activityundo)
+  ['DELETE', /^\/activity\/([^/]+)$/, owner((ctx) => undoActivity(ctx, ctx.params[0], matchLocal))],
   // Удаление чека и возврата из истории активности (1.8.26). У магазина без интернета правда
   // здесь — откатываем сами; у магазина с сервером это делает он (там тот же откат по партиям)
   ['DELETE', /^\/sales\/([^/]+)$/, perm(['activity.view'], (ctx) => (ctx.standalone ? deleteSale(ctx, ctx.params[0]) : { __remote: true }))],
