@@ -19,6 +19,7 @@ import { restockedCost, shiftTotals } from '../lib/finance'
 import NumberInput from '../components/NumberInput'
 import { shiftTicket } from '../lib/ticket'
 import { isOtmena } from '../lib/otmena'
+import { dollary } from '../lib/valyuta'
 import TicketView from '../components/TicketView'
 import PrintDoc from '../components/PrintDoc'
 import { pechatTicket } from '../lib/pechat'
@@ -72,10 +73,13 @@ export default function Shift() {
     const map = {}
     sales.filter((s) => s && s.date && dayKey(s.date) === today).forEach((s) => {
       const id = s.userId || 'none'
-      map[id] = map[id] || { id, name: s.user?.name || '—', count: 0, total: 0, cash: 0, card: 0, transfer: 0, debt: 0 }
+      map[id] = map[id] || { id, name: s.user?.name || '—', count: 0, total: 0, totalUsd: 0, cash: 0, card: 0, transfer: 0, debt: 0 }
       const m = map[id]
       m.count += 1
       m.total += s.total || 0
+      // Долларовая часть (1.8.37) лежит в ящике отдельно и в сомони не переводится —
+      // у кассира она стоит своей строкой под «Всего»
+      m.totalUsd += Number(s.totalUsd) || 0
       if (s.payment === 'cash') m.cash += s.total || 0
       else if (s.payment === 'card') m.card += s.total || 0
       // Переводы — своей колонкой, как в карточках смены (live ниже). Раньше они падали в
@@ -91,6 +95,10 @@ export default function Shift() {
     if (!current) return null
     const ss = sales.filter((s) => s.shiftId === current.id)
     let cash = 0, card = 0, debt = 0, transfer = 0, discount = 0, profit = 0
+    // ── Долларовая часть смены (1.8.37) ──
+    // Доллары лежат в ящике отдельно и в сомони не переводятся: своя выручка, свои
+    // способы оплаты, своя прибыль. Так же считает сервер (shifts/totals.ts)
+    let cashUsd = 0, cardUsd = 0, transferUsd = 0, profitUsd = 0
     // Переводы — ещё и по сервисам: кассир сверяет их с приложением каждого банка
     const transferBy = {}
     ss.forEach((s) => {
@@ -102,7 +110,17 @@ export default function Shift() {
         transferBy[via] = (transferBy[via] || 0) + s.total
       } else debt += s.total
       profit += s.profit || 0
-      if (Array.isArray(s.items)) discount += s.items.reduce((a, i) => a + (i.discount || 0), 0)
+      // Долларовую часть в долг не берут: способ — тот, что прислала касса
+      const usd = Number(s.totalUsd) || 0
+      if (usd > 0) {
+        const sposob = s.paymentUsd || (s.payment === 'debt' ? 'cash' : s.payment)
+        if (sposob === 'card') cardUsd += usd
+        else if (sposob === 'transfer') transferUsd += usd
+        else cashUsd += usd
+        profitUsd += Number(s.profitUsd) || 0
+      }
+      // Скидка смены — только сомониевая: долларовые скидки в неё не складываем
+      if (Array.isArray(s.items)) discount += s.items.reduce((a, i) => a + (i.currency === 'usd' ? 0 : i.discount || 0), 0)
     })
     // Погашения долгов наличными за смену — тоже деньги в кассе
     const debtPaid = payments
@@ -128,6 +146,9 @@ export default function Shift() {
     // Вернули поставщики наличными в ящик (возврат товара «в кассу») — тоже сумма смены
     const supplierRefund = Number(current.supplierRefund) || 0
     const total = cash + card + debt + transfer
+    // Возврат долларовой строки отдают в сомони, по курсу чека (1.8.37) — поэтому
+    // долларовую выручку возвраты не уменьшают, а сомониевую уменьшают, как и раньше
+    const totalUsd = cashUsd + cardUsd + transferUsd
     return {
       cash, card, debt, transfer, transferBy, debtPaid, discount, profit, refundCash, refundTotal, refundCost, expenseCash, otmeny,
       cashIn, cashOut, supplierCash, supplierRefund,
@@ -136,6 +157,10 @@ export default function Shift() {
       netProfit: profit - refundTotal + refundCost,
       count: ss.length,
       expectedCash: (current.openingCash || 0) + cash + debtPaid + cashIn + supplierRefund - refundCash - expenseCash - supplierCash - cashOut,
+      // Доллары смены
+      salesUsd: totalUsd,
+      cashUsd, cardUsd, transferUsd, profitUsd,
+      expectedCashUsd: (current.openingCashUsd || 0) + cashUsd,
     }
   }, [current, sales, payments, returns])
 
@@ -242,6 +267,14 @@ export default function Shift() {
         totalSales: live.total,
         expectedCash: live.expectedCash,
         difference: counted - live.expectedCash,
+        // Долларовая часть смены (1.8.37): сервер посчитает её сам, но Z-отчёт
+        // показывается сразу — по этим числам
+        salesUsd: live.salesUsd,
+        salesCashUsd: live.cashUsd,
+        salesCardUsd: live.cardUsd,
+        salesTransferUsd: live.transferUsd,
+        profitUsd: live.profitUsd,
+        expectedCashUsd: live.expectedCashUsd,
       })
       toast(t('Смена закрыта'))
       setView({ ...shift, pending: true }) // pending — цифры ещё не сверены с сервером
@@ -268,6 +301,8 @@ export default function Shift() {
     { header: t('Касса'), key: 'till', width: 14 },
     { header: t('Чеков'), key: 'count', width: 9, num: true },
     { header: t('Выручка'), key: 'revenue', width: 14, money: true },
+    // Продажи по доллару (1.8.37) — своим столбцом, и только если они были
+    ...(history.some((s) => Number(s.salesUsd) > 0) ? [{ header: t('Выручка, $'), key: 'revenueUsd', width: 13, money: true }] : []),
     { header: t('Возвраты'), key: 'refunds', width: 13, money: true },
     { header: t('Наличные (факт)'), key: 'counted', width: 15, money: true },
     { header: t('Расхождение'), key: 'diff', width: 14, money: true },
@@ -275,11 +310,15 @@ export default function Shift() {
   const exRows = history.map((s) => ({
     opened: fmtDateTime(s.openedAt), closed: s.closedAt ? fmtDateTime(s.closedAt) : '',
     who: s.user?.name || '', till: s.deviceName || '',
-    count: s.count || 0, revenue: kop(shiftTotals(s).netSales), refunds: kop(s.refundTotal),
+    count: s.count || 0, revenue: kop(shiftTotals(s).netSales), revenueUsd: Number(s.salesUsd) > 0 ? kop(s.salesUsd) : '',
+    refunds: kop(s.refundTotal),
     counted: kop(s.countedCash), diff: kop(s.difference),
   }))
   const exSum = (k) => kop(exRows.reduce((a, r) => a + (Number(r[k]) || 0), 0))
-  const exItogi = { opened: t('Итого'), count: exSum('count'), revenue: exSum('revenue'), refunds: exSum('refunds'), counted: exSum('counted'), diff: exSum('diff') }
+  const exItogi = {
+    opened: t('Итого'), count: exSum('count'), revenue: exSum('revenue'), refunds: exSum('refunds'),
+    counted: exSum('counted'), diff: exSum('diff'), revenueUsd: exSum('revenueUsd') || '',
+  }
   const exPodzag = [
     current ? `${t('Смена открыта')}: ${fmtDateTime(current.openedAt)}` : t('Смена закрыта'),
     `${t('Закрытых смен')}: ${history.length}`,
@@ -399,6 +438,18 @@ export default function Shift() {
             />
             <Metric tour="shift.expected" testid="card-shift-expected" onClick={() => setOkno({ kind: 'expected', shift: current })} label={t('Ожидается в кассе')} value={money(live.expectedCash)} Icon={LuWallet} tint="accent" />
           </div>
+          {/* ── Доллары смены (1.8.37) ── */}
+          {/* Долларовая выручка не складывается с сомониевой: это другие деньги и другой
+              ящик. Долларовых продаж не было — этих карточек нет вовсе */}
+          {live.salesUsd > 0 && (
+            <div className="cards shift-cards" data-testid="shift-cards-usd">
+              <Metric label={t('Продажи за смену, $')} value={dollary(live.salesUsd)} Icon={LuTrendingUp} />
+              <Metric label={t('Наличными, $')} value={dollary(live.cashUsd)} Icon={LuBanknote} />
+              <Metric label={t('Картой, $')} value={dollary(live.cardUsd)} Icon={LuCreditCard} />
+              <Metric label={t('Переводом, $')} value={dollary(live.transferUsd)} Icon={LuQrCode} />
+              <Metric label={t('Ожидается в кассе, $')} value={dollary(live.expectedCashUsd)} Icon={LuWallet} tint="accent" />
+            </div>
+          )}
           {(live.debt > 0 || live.debtPaid > 0 || live.refundTotal > 0 || live.expenseCash > 0 || live.cashIn > 0 || live.cashOut > 0 || live.supplierCash > 0 || live.supplierRefund > 0) && (
             <div className="panel mt shift-sums" style={{ maxWidth: 460 }}>
               {live.debt > 0 && <div className="total-row"><span>{t('В долг за смену')}</span><span>{money(live.debt)}</span></div>}
@@ -499,7 +550,10 @@ export default function Shift() {
                   <td className="num" data-label={t('Картой')}>{money(c.card)}</td>
                   <td className="num" data-label={t('Переводом')}>{money(c.transfer)}</td>
                   <td className="num" data-label={t('В долг')}>{money(c.debt)}</td>
-                  <td className="num" data-label={t('Всего')}><b>{money(c.total)}</b></td>
+                  <td className="num" data-label={t('Всего')}>
+                    <b>{money(c.total)}</b>
+                    {c.totalUsd > 0 && <div className="tag-cat">{dollary(c.totalUsd)}</div>}
+                  </td>
                 </tr>
               ))}
             </tbody>
@@ -541,6 +595,9 @@ export default function Shift() {
                 <td className="num" data-label={t('Чеков')}>{s.count}</td>
                 <td className="num" data-label={t('Выручка')}>
                   <b>{money(shiftTotals(s).netSales)}</b>
+                  {/* Продажи по доллару (1.8.37): смена ведётся в двух валютах — Z-отчёт
+                      этой смены покажет их полностью */}
+                  {Number(s.salesUsd) > 0 && <div className="tag-cat">{t('по доллару')}: {dollary(s.salesUsd)}</div>}
                   {(s.refundTotal || 0) > 0 && (
                     <div className="tag-cat" style={{ color: 'var(--danger)' }}>{t('возвраты')} −{money(s.refundTotal)}</div>
                   )}

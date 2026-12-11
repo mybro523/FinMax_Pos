@@ -9,6 +9,7 @@
 import { uppOf, lineNet, lineCost, lineUnits, isVesovoy, kgText, edinica, KG, opensPack, packLabel, pieceLabel, pieceAmount } from './units.js'
 import { isOtmena } from './otmena.js'
 import { tovarPodhodit } from './poisk.js'
+import { strokaVUsd } from './valyuta.js'
 
 const num = (v) => Number(v) || 0
 // До дирама, половина — от нуля. 8,325 в двоичной арифметике хранится как
@@ -50,11 +51,19 @@ export function prodazhiPoTovaram({ sales, products, from, to, t = (s) => s }) {
   const rows = new Map()
   for (const s of sales || []) {
     if (!vPeriode(s.date, from, to)) continue
+    // ── Товар продан по доллару (1.8.37) ──
+    // Выручка отчёта — в сомони: долларовая строка переводится по курсу СВОЕГО чека
+    // (складывать доллары с сомони нельзя, а выдумывать средний курс незачем).
+    // Сколько из этого продано по доллару, строка несёт отдельно — revenueUsd
+    const kurs = num(s.rate)
     for (const i of s.items || []) {
       const key = i.productId || 'name:' + i.name
-      const r = rows.get(key) || { key, productId: i.productId || null, name: i.name, category: '', units: 0, revenue: 0, cost: 0, lines: 0 }
+      const r = rows.get(key) || { key, productId: i.productId || null, name: i.name, category: '', units: 0, revenue: 0, revenueUsd: 0, cost: 0, lines: 0 }
+      const net = lineNet(i)
       r.units += lineUnits(i)
-      r.revenue += lineNet(i)
+      r.revenue += strokaVUsd(i) ? net * kurs : net
+      r.revenueUsd += strokaVUsd(i) ? net : 0
+      // Себестоимость всегда в сомони: товар куплен за сомони
       r.cost += lineCost(i)
       r.lines += 1
       rows.set(key, r)
@@ -75,14 +84,19 @@ export function prodazhiPoTovaram({ sales, products, from, to, t = (s) => s }) {
       category: p?.category || '',
       qty: qtyText(r.units, like, t),
       revenue,
+      // Сколько из выручки получено по доллару — в долларах (1.8.37)
+      revenueUsd: kop(r.revenueUsd),
       cost,
       profit,
       margin: revenue > 0 ? Math.round((profit / revenue) * 1000) / 10 : 0,
     }
   })
   list.sort((a, b) => b.revenue - a.revenue || a.name.localeCompare(b.name, 'ru'))
-  const itogo = list.reduce((a, r) => ({ revenue: a.revenue + r.revenue, cost: a.cost + r.cost, profit: a.profit + r.profit }), { revenue: 0, cost: 0, profit: 0 })
-  return { rows: list, itogo: { revenue: kop(itogo.revenue), cost: kop(itogo.cost), profit: kop(itogo.profit), positions: list.length } }
+  const itogo = list.reduce(
+    (a, r) => ({ revenue: a.revenue + r.revenue, revenueUsd: a.revenueUsd + r.revenueUsd, cost: a.cost + r.cost, profit: a.profit + r.profit }),
+    { revenue: 0, revenueUsd: 0, cost: 0, profit: 0 },
+  )
+  return { rows: list, itogo: { revenue: kop(itogo.revenue), revenueUsd: kop(itogo.revenueUsd), cost: kop(itogo.cost), profit: kop(itogo.profit), positions: list.length } }
 }
 
 // ── Все продажи построчно ──
@@ -106,6 +120,8 @@ export function vseProdazhi({ sales, products, from, to, t = (s) => s }) {
         payVia: s.payVia || '',
         name: i.name,
         qty: qtyText(lineUnits(i), { ...p, unitsPerPack: uppOf(i) }, t),
+        // Валюта строки (1.8.37): у долларовой цена, скидка и сумма — в долларах
+        currency: strokaVUsd(i) ? 'usd' : '',
         price: num(i.price),
         discount: kop(Math.max(0, num(i.discount))),
         sum: kop(lineNet(i)),
@@ -113,8 +129,24 @@ export function vseProdazhi({ sales, products, from, to, t = (s) => s }) {
     }
   }
   rows.sort((a, b) => ts(b.date) - ts(a.date))
-  const itogo = rows.reduce((a, r) => ({ sum: a.sum + r.sum, discount: a.discount + r.discount }), { sum: 0, discount: 0 })
-  return { rows, itogo: { sum: kop(itogo.sum), discount: kop(itogo.discount), lines: rows.length, cheki: new Set(rows.map((r) => r.saleId)).size } }
+  // Итог — двумя валютами: долларовые строки своей суммой (1.8.37)
+  const itogo = rows.reduce(
+    (a, r) => (r.currency === 'usd'
+      ? { ...a, sumUsd: a.sumUsd + r.sum, discountUsd: a.discountUsd + r.discount }
+      : { ...a, sum: a.sum + r.sum, discount: a.discount + r.discount }),
+    { sum: 0, discount: 0, sumUsd: 0, discountUsd: 0 },
+  )
+  return {
+    rows,
+    itogo: {
+      sum: kop(itogo.sum),
+      discount: kop(itogo.discount),
+      sumUsd: kop(itogo.sumUsd),
+      discountUsd: kop(itogo.discountUsd),
+      lines: rows.length,
+      cheki: new Set(rows.map((r) => r.saleId)).size,
+    },
+  }
 }
 
 // ── Чеки за период ──
@@ -143,8 +175,14 @@ export function spisokChekov({ sales, returns = [], from, to }) {
       payVia: s.payVia || '',
       customer: s.customer?.name || '',
       positions: s.items.length,
-      discount: kop(s.items.reduce((a, i) => a + Math.max(0, num(i.discount)), 0)),
+      // Скидка — сомониевая, долларовая считается отдельно (1.8.37)
+      discount: kop(s.items.reduce((a, i) => a + (strokaVUsd(i) ? 0 : Math.max(0, num(i.discount))), 0)),
+      discountUsd: kop(s.items.reduce((a, i) => a + (strokaVUsd(i) ? Math.max(0, num(i.discount)) : 0), 0)),
       total: kop(num(s.total)),
+      // Долларовая часть чека и курс, по которому её взяли
+      totalUsd: kop(num(s.totalUsd)),
+      rate: num(s.rate) || 0,
+      paymentUsd: s.paymentUsd || '',
       otmena,
       vozvrat: kop(vozvraty.filter((r) => !isOtmena(r)).reduce((a, r) => a + num(r.total), 0)),
       vozvraty,
@@ -153,7 +191,16 @@ export function spisokChekov({ sales, returns = [], from, to }) {
   }
   rows.sort((a, b) => ts(b.date) - ts(a.date))
   const zhivye = rows.filter((r) => !r.otmena)
-  return { rows, itogo: { cheki: zhivye.length, sum: kop(zhivye.reduce((a, r) => a + r.total, 0)), otmeneno: rows.length - zhivye.length } }
+  return {
+    rows,
+    itogo: {
+      cheki: zhivye.length,
+      sum: kop(zhivye.reduce((a, r) => a + r.total, 0)),
+      // Долларовая часть чеков — своим итогом (1.8.37)
+      sumUsd: kop(zhivye.reduce((a, r) => a + r.totalUsd, 0)),
+      otmeneno: rows.length - zhivye.length,
+    },
+  }
 }
 
 // ── Вид чека — для отбора во вкладке «Чеки» (1.7.2) ──

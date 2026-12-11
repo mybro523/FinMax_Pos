@@ -25,6 +25,8 @@ const {
   parseDeferredRemove,
   parseExpense,
   parseCashMove,
+  parseProductCreate,
+  parseProductUpdate,
   when,
 } = require('../dist/sync/payload')
 
@@ -70,6 +72,8 @@ test('обычный чек кассы разбирается без потер�
     unit: null,
     cost: 100,
     discount: 0,
+    // Строка в сомони: прежние кассы валюты не шлют вовсе (1.8.37)
+    currency: '',
   })
   // Прибыль бывает отрицательной (продали ниже закупки) — это не повод для отказа
   assert.equal(parseSale(sale({ profit: -20 }), NOW).profit, -20)
@@ -83,6 +87,50 @@ test('своя цена штуки в чеке кассы (1.5.11): число �
   assert.equal(parseSale(sale({}, { piecePrice: null }), NOW).items[0].piecePrice, null)
   rejected(() => parseSale(sale({}, { piecePrice: -1 }), NOW))
   rejected(() => parseSale(sale({}, { piecePrice: 'дорого' }), NOW))
+})
+
+// ── Доллар в цене товара (1.8.37) ──
+// Касса присылает двухвалютный чек: сомониевые строки и долларовые, два итога и курс.
+// Разбирается это заново — и то, что прислала прежняя касса (без валюты вовсе), и то,
+// что прислал кто-то «от её имени»
+test('двухвалютный чек кассы: валюта строки, два итога, курс и оплата долларовой части', () => {
+  const dvuh = sale(
+    { total: 150, cost: 100, profit: 50, totalUsd: 100, costUsd: 50, profitUsd: 50, rate: 10.9, paymentUsd: 'card' },
+    {},
+  )
+  const s = parseSale(dvuh, NOW)
+  assert.equal(s.totalUsd, 100)
+  assert.equal(s.costUsd, 50)
+  assert.equal(s.profitUsd, 50)
+  assert.equal(s.rate, 10.9)
+  assert.equal(s.paymentUsd, 'card')
+  // Валюта строки — только 'usd' или пусто: что угодно другое становится сомони
+  assert.equal(parseSale(sale({}, { currency: 'usd' }), NOW).items[0].currency, 'usd')
+  assert.equal(parseSale(sale({}, { currency: 'eur' }), NOW).items[0].currency, '')
+  assert.equal(parseSale(sale({}, { currency: null }), NOW).items[0].currency, '')
+  // Прежняя касса долларовых полей не шлёт — чек в сомони, без курса
+  const old = parseSale(sale(), NOW)
+  assert.equal(old.totalUsd, 0)
+  assert.equal(old.rate, null)
+  assert.equal(old.paymentUsd, null)
+  // Отрицательный итог и мусорный способ оплаты долларовой части не принимаем
+  rejected(() => parseSale(sale({ totalUsd: -1 }), NOW))
+  rejected(() => parseSale(sale({ totalUsd: 100, paymentUsd: 'биткоин' }), NOW))
+})
+
+test('товар, заведённый на кассе: цена в долларах принимается, ноль и пусто её снимают', () => {
+  const prod = (over = {}) => ({ product: { id: ID, name: 'Телефон', barcode: '4600000000031', price: 1090, cost: 545, createdAt: AT, ...over } })
+  assert.equal(parseProductCreate(prod({ priceUsd: 100 }), NOW).priceUsd, 100)
+  assert.equal(parseProductCreate(prod({ priceUsd: 0 }), NOW).priceUsd, 0, 'ноль доедет, а долларовым товар сделает только цена больше нуля (products.service)')
+  assert.equal(parseProductCreate(prod({ priceUsd: null }), NOW).priceUsd, null)
+  assert.equal(parseProductCreate(prod(), NOW).priceUsd, null, 'прежняя касса поля не шлёт')
+  rejected(() => parseProductCreate(prod({ priceUsd: -5 }), NOW))
+  rejected(() => parseProductCreate(prod({ priceUsd: 'дорого' }), NOW))
+  // Правка карточки с кассы: поле есть — меняем, нет — не трогаем
+  const upd = (over) => parseProductUpdate({ id: ID, at: AT, set: over }, NOW).set
+  assert.equal(upd({ priceUsd: 100 }).priceUsd, 100)
+  assert.equal(upd({ priceUsd: null }).priceUsd, null)
+  assert.equal('priceUsd' in upd({ price: 10 }), false)
 })
 
 test('своя цена штуки в приходе кассы (1.5.11): нет поля — не трогать, пусто — убрать, число — поставить', () => {

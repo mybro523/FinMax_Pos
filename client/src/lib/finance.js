@@ -76,19 +76,52 @@ export function periodFinance({ sales = [], returns = [], writeOffs = [], expens
   const returnList = returns.filter((r) => r && r.date && inRange(r.date, from, to))
   const writeOffList = writeOffs.filter((w) => w && w.date && inRange(w.date, from, to))
 
-  const revenueGross = soldList.reduce((s, x) => s + num(x.total), 0)
-  const cost = soldList.reduce((s, x) => s + num(x.cost), 0)
-  const profitGross = soldList.reduce((s, x) => s + num(x.profit), 0)
+  // ── Доллар в цене товара (1.8.37) ──
+  // Отчёты ведутся в СОМОНИ, и деньги за долларовый товар из них теряться не должны:
+  // долларовая часть каждого чека входит в сомониевые итоги по курсу ЭТОГО чека, а не
+  // по выдуманному среднему. Сколько из этого продано по доллару — ниже, отдельно
+  const vTjs = (x, k) => num(x[k]) * num(x.rate)
+  const revenueGross = soldList.reduce((s, x) => s + num(x.total) + vTjs(x, 'totalUsd'), 0)
+  const cost = soldList.reduce((s, x) => s + num(x.cost) + vTjs(x, 'costUsd'), 0)
+  const profitGross = soldList.reduce((s, x) => s + num(x.profit) + vTjs(x, 'profitUsd'), 0)
 
   const byPay = { cash: 0, card: 0, transfer: 0, debt: 0 }
   // Переводы — ещё и по сервисам: их сверяют с выпиской каждого отдельно
   const viaMap = new Map()
+  const vVia = (k, v) => viaMap.set(k || '—', (viaMap.get(k || '—') || 0) + v)
   soldList.forEach((s) => {
     if (s.payment in byPay) byPay[s.payment] += num(s.total)
-    if (s.payment === 'transfer') {
-      const k = s.payVia || '—'
-      viaMap.set(k, (viaMap.get(k) || 0) + num(s.total))
+    if (s.payment === 'transfer') vVia(s.payVia, num(s.total))
+    // За долларовую часть платят отдельно (paymentUsd) и в долг её не берут: у чека
+    // в долг доллары отданы наличными. В ящик она ложится в сомони, по курсу чека
+    const usd = vTjs(s, 'totalUsd')
+    if (usd > 0) {
+      const sposob = s.paymentUsd || (s.payment === 'debt' ? 'cash' : s.payment)
+      const way = sposob in byPay && sposob !== 'debt' ? sposob : 'cash'
+      byPay[way] += usd
+      if (way === 'transfer') vVia(s.payVia, usd)
     }
+  })
+
+  // ── Сколько из этого продано по доллару (1.8.37) ──
+  // Те же продажи, но в долларах — чтобы в отчётах долларовое было видно отдельно от
+  // сомониевого (требование владельца). Возврат долларовой строки отдают в сомони по
+  // курсу чека, поэтому долларовую выручку возвраты не уменьшают (так же считает смена)
+  const revenueUsd = soldList.reduce((s, x) => s + num(x.totalUsd), 0)
+  const costUsd = soldList.reduce((s, x) => s + num(x.costUsd), 0)
+  const profitUsd = soldList.reduce((s, x) => s + num(x.profitUsd), 0)
+  // Та же долларовая часть в сомони — по курсу КАЖДОГО чека, а не по выдуманному
+  // среднему: отчёт о прибылях и убытках ведётся в сомони, и деньги за долларовый
+  // товар из него теряться не должны
+  const revenueUsdTjs = soldList.reduce((s, x) => s + num(x.totalUsd) * num(x.rate), 0)
+  const costUsdTjs = soldList.reduce((s, x) => s + num(x.costUsd) * num(x.rate), 0)
+  const byPayUsd = { cash: 0, card: 0, transfer: 0 }
+  soldList.forEach((x) => {
+    const v = num(x.totalUsd)
+    if (v <= 0) return
+    // Долларовую часть в долг не берут: у чека в долг за доллары платят наличными
+    const sposob = x.paymentUsd || (x.payment === 'debt' ? 'cash' : x.payment)
+    byPayUsd[sposob in byPayUsd ? sposob : 'cash'] += v
   })
 
   const expenseList = expenses.filter((e) => e && e.date && inRange(e.date, from, to))
@@ -119,6 +152,16 @@ export function periodFinance({ sales = [], returns = [], writeOffs = [], expens
     profit,
     margin,
     byPay,
+    // Доллары: выручка, себестоимость (тоже в долларах — по курсу чеков), прибыль и
+    // способы оплаты. hasUsd — были ли вообще долларовые продажи: не было — отчёт
+    // выглядит точно как раньше
+    revenueUsd,
+    costUsd,
+    profitUsd,
+    revenueUsdTjs,
+    costUsdTjs,
+    byPayUsd,
+    hasUsd: revenueUsd > 0,
     transferBy: [...viaMap].map(([via, amount]) => ({ via, amount })).sort((a, b) => b.amount - a.amount),
     refunds,
     refundCount: returnList.length,

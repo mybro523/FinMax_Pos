@@ -22,6 +22,7 @@ import { api } from '../db/api.js'
 import { bridge } from './desktop.js'
 import { lineGross, stockUnits, splitUnits } from './units.js'
 import { isSaleComposite } from './recipe.js'
+import { strokaVUsd, kursNum } from './valyuta.js'
 
 const OFF = !!bridge
 // Ключ очереди и ключ кэша — по коду магазина: на одном компьютере бывают разные
@@ -196,6 +197,12 @@ export function saleView(rec) {
     total: s.total,
     cost: s.cost,
     profit: s.profit,
+    // Долларовая часть чека (1.8.37)
+    totalUsd: s.totalUsd || 0,
+    costUsd: s.costUsd || 0,
+    profitUsd: s.profitUsd || 0,
+    rate: s.rate ?? null,
+    paymentUsd: s.paymentUsd ?? null,
     payment: s.payment,
     payVia: s.payVia,
     shiftId: s.shiftId,
@@ -301,9 +308,14 @@ export function stripOverlay(key, arr, items, serverSales) {
 const ID_RE = /^[A-Za-z0-9_:.-]{1,64}$/
 const newId = (p) => `${p}${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`
 
-export function buildOfflineSale({ lines, payment, payVia, customerId, shiftId, date, clientId }) {
+export function buildOfflineSale({ lines, payment, payVia, customerId, shiftId, date, clientId, rate = 0, paymentUsd = '' }) {
   let total = 0
   let cost = 0
+  // Долларовые строки (1.8.37) — своим итогом, в долларах. Себестоимость у них в сомони
+  // (товар куплен за сомони): в доллары переводим по курсу чека, как сервер
+  let totalUsd = 0
+  let costUsd = 0
+  const kurs = kursNum(rate)
   const items = lines.map((l) => {
     const qty = Math.max(0, Math.round(Number(l.qty) || 0))
     const pieces = Math.max(0, Math.round(Number(l.pieces) || 0))
@@ -311,16 +323,26 @@ export function buildOfflineSale({ lines, payment, payVia, customerId, shiftId, 
     const price = Math.max(0, Number(l.price) || 0)
     const piecePrice = l.piecePrice === null || l.piecePrice === undefined || l.piecePrice === '' ? null : Number(l.piecePrice)
     const unit = String(l.unit || '')
-    const line = { qty, pieces, unitsPerPack, price, piecePrice: Number.isFinite(piecePrice) && piecePrice > 0 ? piecePrice : null, unit }
+    const vUsd = strokaVUsd(l)
+    // У долларовой строки своей цены штуки не бывает (так же считают сервер и касса)
+    const line = { qty, pieces, unitsPerPack, price, piecePrice: !vUsd && Number.isFinite(piecePrice) && piecePrice > 0 ? piecePrice : null, unit }
     const gross = lineGross(line)
     const discount = Math.min(Math.max(0, Number(l.discount) || 0), gross)
     const lineCost = Math.max(0, Number(l.cost) || 0)
-    total += gross - discount
-    cost += (lineCost / unitsPerPack) * (qty * unitsPerPack + pieces)
+    const sebes = (lineCost / unitsPerPack) * (qty * unitsPerPack + pieces)
+    if (vUsd) {
+      totalUsd += gross - discount
+      costUsd += kurs > 0 ? sebes / kurs : 0
+    } else {
+      total += gross - discount
+      cost += sebes
+    }
     return {
       id: newId('wi'),
       productId: String(l.productId),
       name: String(l.name || '').slice(0, 300),
+      // Валюта строки: у долларовой price и discount — в долларах
+      currency: vUsd ? 'usd' : '',
       qty,
       pieces,
       unitsPerPack,
@@ -333,6 +355,8 @@ export function buildOfflineSale({ lines, payment, payVia, customerId, shiftId, 
   })
   const t = Math.max(0, kop(total))
   const c = Math.max(0, kop(cost))
+  const tUsd = Math.max(0, kop(totalUsd))
+  const cUsd = Math.max(0, kop(costUsd))
   return {
     id: newId('ws'),
     clientId: clientId && ID_RE.test(clientId) ? clientId : null,
@@ -344,6 +368,12 @@ export function buildOfflineSale({ lines, payment, payVia, customerId, shiftId, 
     total: t,
     cost: c,
     profit: kop(t - c),
+    // Долларовая часть чека (1.8.37): её итоги сервер сверяет так же, как сомониевые
+    totalUsd: tUsd,
+    costUsd: cUsd,
+    profitUsd: kop(tUsd - cUsd),
+    rate: tUsd > 0 && kurs > 0 ? kurs : null,
+    paymentUsd: tUsd > 0 ? paymentUsd || 'cash' : null,
     items,
   }
 }

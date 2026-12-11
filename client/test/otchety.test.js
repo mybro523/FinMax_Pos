@@ -8,7 +8,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  qtyText, prodazhiPoTovaram, vseProdazhi, zakupkiIOplaty, sverkaPostavshikov,
+  qtyText, prodazhiPoTovaram, vseProdazhi, spisokChekov as spisokChekovUsd, zakupkiIOplaty, sverkaPostavshikov,
   prodazhiSotrudnika, zarplataKVydache, mesyac, poslednieMesyacy, vPeriode,
   mesyacKluch, mesyacZarplaty, vydachiZaMesyac, vydanoZaMesyac, ostatokZarplaty,
   periodZarplaty, dniKMomentam, periodVeren, denText,
@@ -266,4 +266,54 @@ test('период бонуса: верный — обе даты и «с» не
   assert.equal(denText('2026-10-10'), '10.10.2026')
   assert.equal(denText('2026-11-09', true), '09.11')
   assert.equal(denText(''), '')
+})
+
+// ── Доллар в цене товара (1.8.37) ──
+// Товар, проданный по доллару, в отчётах виден отдельно: в «По товарам» выручка остаётся
+// в сомони (долларовая входит в неё по курсу СВОЕГО чека), и рядом — сколько из этого
+// продано по доллару. В «Все продажи» строка стоит в своей валюте, итоги — двумя
+const usdSales = [
+  {
+    id: 'u1', date: '2026-10-07T07:00:00Z', total: 200, totalUsd: 20, rate: 10.9, payment: 'cash', paymentUsd: 'card',
+    items: [
+      { productId: 'par', name: 'Парацетамол', qty: 1, pieces: 0, unitsPerPack: 20, price: 200, cost: 120, discount: 0 },
+      { productId: 'rul', name: 'Обои', currency: 'usd', qty: 2, pieces: 0, unitsPerPack: 1, price: 12, cost: 80, discount: 4 },
+    ],
+  },
+]
+
+test('по товарам: долларовая выручка входит в сомониевую по курсу чека и видна отдельно', () => {
+  const r = prodazhiPoTovaram({ sales: usdSales, products, from: okt.from, to: okt.to })
+  const rul = r.rows.find((x) => x.productId === 'rul')
+  // $12 × 2 − $4 скидки = $20; в сомони по курсу чека: 20 × 10,9 = 218
+  assert.equal(rul.revenueUsd, 20)
+  assert.equal(rul.revenue, 218)
+  const par = r.rows.find((x) => x.productId === 'par')
+  assert.equal(par.revenueUsd, 0, 'сомониевый товар долларовой выручки не имеет')
+  assert.equal(r.itogo.revenue, 418)
+  assert.equal(r.itogo.revenueUsd, 20)
+})
+
+test('все продажи: долларовая строка — в долларах, итоги — отдельно по валютам', () => {
+  const r = vseProdazhi({ sales: usdSales, products, from: okt.from, to: okt.to })
+  const rul = r.rows.find((x) => x.name === 'Обои')
+  assert.equal(rul.currency, 'usd')
+  assert.equal(rul.price, 12, 'цена строки — в долларах, как её пробили')
+  assert.equal(rul.sum, 20)
+  assert.equal(r.itogo.sum, 200, 'сомониевые строки')
+  assert.equal(r.itogo.sumUsd, 20, 'долларовые — своим итогом')
+  assert.equal(r.itogo.discountUsd, 4)
+})
+
+test('чеки: долларовая часть чека и курс видны в строке, итог — двумя валютами', () => {
+  const r = spisokChekovUsd({ sales: usdSales, returns: [], from: okt.from, to: okt.to })
+  const chek = r.rows.find((x) => x.id === 'u1')
+  assert.equal(chek.total, 200)
+  assert.equal(chek.totalUsd, 20)
+  assert.equal(chek.rate, 10.9)
+  assert.equal(chek.paymentUsd, 'card', 'за долларовую часть заплатили картой')
+  assert.equal(chek.discount, 0, 'скидка — сомониевая')
+  assert.equal(chek.discountUsd, 4)
+  assert.equal(r.itogo.sum, 200)
+  assert.equal(r.itogo.sumUsd, 20)
 })

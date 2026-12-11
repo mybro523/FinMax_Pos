@@ -3,6 +3,8 @@ import { ArrayMinSize, IsArray, IsBoolean, IsIn, IsInt, IsNumber, IsOptional, Is
 import { MAX_UPP } from '../common/piece'
 
 const MAX_MONEY = 9_999_999_999.99
+// Курс доллара — такой же потолок, как у сайта (client/src/lib/prihod.js, MAX_RATE)
+const MAX_RATE = 100_000
 
 export class ArrivalItemDto {
   @IsString() productId: string
@@ -30,6 +32,14 @@ export class ArrivalItemDto {
   // Своя цена одной штуки (1.5.11): число — ставим товару; null или 0 — убираем (штука
   // стоит цена упаковки / штук в упаковке). Не прислана — остаётся прежней
   @IsOptional() @IsNumber() @Min(0) @Max(MAX_MONEY) piecePrice?: number | null
+  // ── Валюта строки (1.8.37) ──
+  // Строку ввели в долларах: cost и price всё равно приходят в сомони (касса и сайт
+  // считают их по курсу сами), а здесь — чем и по какому курсу считали и какая розничная
+  // цена в долларах задана товару. priceUsd: число — товар становится долларовым;
+  // null — перестаёт им быть и дальше продаётся за сомони; не прислана — остаётся как было
+  @IsOptional() @IsIn(['', 'tjs', 'usd']) currency?: string
+  @IsOptional() @IsNumber() @Min(0) @Max(MAX_RATE) rate?: number
+  @IsOptional() @IsNumber() @Min(0) @Max(MAX_MONEY) priceUsd?: number | null
 }
 
 export class CreateArrivalDto {

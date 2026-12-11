@@ -17,6 +17,11 @@ import { useCategories, needsExpiry } from '../lib/categories'
 import NumberInput from '../components/NumberInput'
 import VesInput from '../components/VesInput'
 import { uppOf, lineUnits as soldUnits, isVesovoy, kgText, edinica, vozvratSumma } from '../lib/units'
+// ── Доллар в цене товара (1.8.37) ──
+// Долларовую строку возвращаем в СОМОНИ по курсу того же чека: покупатель получает ровно
+// то, что заплатил, а касса и Z-отчёт остаются в одной валюте. Так же считает сервер
+// (returns.service.ts) и отмена чека (lib/otmena.js)
+import { strokaVUsd, usdVSomoni, summaCheka } from '../lib/valyuta'
 import { returnTicket } from '../lib/ticket'
 import { isOtmena } from '../lib/otmena'
 import TicketView from '../components/TicketView'
@@ -83,7 +88,7 @@ export default function Returns() {
       .filter(
         (s) =>
           s.items.some((i) => (i.name || '').toLowerCase().includes(z.text)) ||
-          money(s.total).includes(z.text) ||
+          summaCheka(s, money).includes(z.text) ||
           kodyPodhodyat(z, s.items.map((i) => kodPoId.get(i.productId))),
       )
       .slice(0, 40)
@@ -183,7 +188,8 @@ export default function Returns() {
         if (!item || !l.units) return s
         // Единица строки — снимком чека (1.5.12); у прежних строк — из карточки: своя цена
         // весового в мешке — за килограмм, и без единицы её не прочесть
-        return s + vozvratSumma({ ...item, unit: item.unit || l.unit }, l.units, l.already)
+        const summa = vozvratSumma({ ...item, unit: item.unit || l.unit }, l.units, l.already)
+        return s + (strokaVUsd(item) ? usdVSomoni(summa, sale?.rate) : summa)
       }, 0),
     [lines, sale],
   )
@@ -206,7 +212,8 @@ export default function Returns() {
   function amountOf(l) {
     const item = sale?.items.find((i) => i.productId === l.productId)
     if (!item || !l.units) return 0
-    return vozvratSumma({ ...item, unit: item.unit || l.unit }, l.units, l.already)
+    const summa = vozvratSumma({ ...item, unit: item.unit || l.unit }, l.units, l.already)
+    return strokaVUsd(item) ? usdVSomoni(summa, sale?.rate) : summa
   }
 
   function submit() {
@@ -329,7 +336,7 @@ export default function Returns() {
                         {phone ? tovary : tovary.slice(0, 50)}
                         {pm && <div className="tag-cat" style={{ color: pm.color }}>{pm.text}</div>}
                       </td>
-                      <td className="num" data-label={t('Сумма')}><b>{money(s.total)}</b></td>
+                      <td className="num" data-label={t('Сумма')}><b>{summaCheka(s, money)}</b></td>
                       <td data-label={t('Оплата')}><PayBadge type={s.payment} /></td>
                       <td className="num cell-actions">
                         {can('returns.create') && !pm?.nechego && (
@@ -356,7 +363,7 @@ export default function Returns() {
         <div className="panel ret-sale" ref={formRef} style={{ maxWidth: 900 }}>
           <h2>
             <span className="h2-title"><span className="ic"><LuUndo2 size={17} /></span>{t('Что возвращают')}</span>
-            <span className="tag-cat">{fmtDateTime(sale.date)} · {money(sale.total)}</span>
+            <span className="tag-cat">{fmtDateTime(sale.date)} · {summaCheka(sale, money)}</span>
           </h2>
           {/* На телефоне позиции — карточками: название, сколько продано, поле «Вернуть» и выбор
               «Что с товаром» во всю ширину карточки (styles/m-smena.css, .ret-lines) */}

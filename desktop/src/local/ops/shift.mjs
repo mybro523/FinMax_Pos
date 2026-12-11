@@ -98,6 +98,13 @@ export function openShift(ctx, raw) {
       count: 0,
       expectedCash: 0,
       difference: 0,
+      // Доллары смены (1.8.37): выручка и ящик с долларами идут своей суммой
+      salesUsd: 0,
+      salesCashUsd: 0,
+      salesCardUsd: 0,
+      salesTransferUsd: 0,
+      profitUsd: 0,
+      expectedCashUsd: 0,
       userId: ctx.user.id,
       user: { id: ctx.user.id, name: ctx.user.name },
     }
@@ -121,6 +128,13 @@ export function shiftTotals(db, shift) {
   const byService = new Map()
   let profit = D(0)
   let discount = D(0)
+  // ── Доллары смены (1.8.37) ──
+  // Долларовая часть чека оплачивается отдельно и ложится в свой ящик: складывать её с
+  // сомони нельзя. В долг её не берут, возврат считается в сомони по курсу чека
+  let salesCashUsd = D(0)
+  let salesCardUsd = D(0)
+  let salesTransferUsd = D(0)
+  let profitUsd = D(0)
   for (const s of sales) {
     if (s.payment === 'cash') salesCash = salesCash.plus(s.total)
     else if (s.payment === 'card') salesCard = salesCard.plus(s.total)
@@ -130,8 +144,17 @@ export function shiftTotals(db, shift) {
       const via = s.payVia || '—'
       byService.set(via, (byService.get(via) || D(0)).plus(s.total))
     }
+    const usd = D(s.totalUsd || 0)
+    if (usd.gt(0)) {
+      const way = s.paymentUsd || s.payment
+      if (way === 'cash') salesCashUsd = salesCashUsd.plus(usd)
+      else if (way === 'card') salesCardUsd = salesCardUsd.plus(usd)
+      else if (way === 'transfer') salesTransferUsd = salesTransferUsd.plus(usd)
+    }
+    profitUsd = profitUsd.plus(s.profitUsd || 0)
     profit = profit.plus(s.profit)
-    for (const i of s.items || []) discount = discount.plus(i.discount || 0)
+    // Скидка долларовой строки — в долларах: в сомониевую скидку смены она не идёт
+    for (const i of s.items || []) if (i.currency !== 'usd') discount = discount.plus(i.discount || 0)
   }
 
   // Погашения долгов за смену — тоже деньги в кассе
@@ -167,6 +190,10 @@ export function shiftTotals(db, shift) {
   const supplierRefund = supplierRefundOf(db, shift.id)
 
   const totalSales = salesCash.plus(salesCard).plus(salesDebt).plus(salesTransfer)
+  const salesUsd = salesCashUsd.plus(salesCardUsd).plus(salesTransferUsd)
+  // Доллары в ящике: что было на начало плюс проданное за наличные доллары. Расходов,
+  // размена и изъятий в долларах нет — всё это ведётся в сомони
+  const expectedCashUsd = D(shift.openingCashUsd || 0).plus(salesCashUsd)
   const expectedCash = D(shift.openingCash)
     .plus(salesCash)
     .plus(debtPaid)
@@ -198,6 +225,12 @@ export function shiftTotals(db, shift) {
     count: sales.length,
     expectedCash: money(expectedCash),
     difference: 0,
+    salesUsd: money(salesUsd),
+    salesCashUsd: money(salesCashUsd),
+    salesCardUsd: money(salesCardUsd),
+    salesTransferUsd: money(salesTransferUsd),
+    profitUsd: money(profitUsd),
+    expectedCashUsd: money(expectedCashUsd),
   }
 }
 

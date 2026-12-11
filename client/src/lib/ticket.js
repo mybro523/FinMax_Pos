@@ -9,6 +9,7 @@
 //
 // Перевод, вид денег и дат передаются снаружи — модуль проверяется без браузера.
 import { uppOf, lineNet, lineUnits, isVesovoy, kgText, edinica, ownPiecePrice, isDivisible, packLabel, pieceLabel, pieceAmount, pieceUnits } from './units.js'
+import { strokaVUsd, dollary } from './valyuta.js'
 
 // Сколько и почём: целые упаковки — по цене упаковки, всё остальное — в штуках по
 // цене штуки (у весового в мешке — в килограммах по цене килограмма). То же, что видит
@@ -73,12 +74,31 @@ function podval(who, rekvizity, t, spasibo, pharmacy) {
 // (повтор отменённого чека из отчёта «Чеки» печатается с «Чек отменён …»)
 export function saleTicket(sale, { t, money, when, pharmacy = '', cashier = '', rekvizity = null, nomer = '', customerDebt = null, pometka = '' }) {
   const items = Array.isArray(sale?.items) ? sale.items : []
-  const discount = items.reduce((s, i) => s + (i.discount || 0), 0)
+  // ── Чек из двух валют (1.8.37) ──
+  // Долларовые строки печатаются в долларах и своим итогом: складывать их с сомони
+  // нельзя, и платят за них отдельно. Обычный чек печатается точно как раньше
+  const dengi = (i) => (strokaVUsd(i) ? dollary : money)
+  const summa = (f) => items.reduce((s, i) => s + (strokaVUsd(i) ? 0 : f(i)), 0)
+  const summaUsd = (f) => items.reduce((s, i) => s + (strokaVUsd(i) ? f(i) : 0), 0)
+  const discount = summa((i) => i.discount || 0)
+  const discountUsd = summaUsd((i) => i.discount || 0)
+  const totalUsd = Number(sale.totalUsd) || 0
+  const vUsd = totalUsd > 0 || items.some(strokaVUsd)
   const totals = []
   if (discount > 0) totals.push({ label: t('Скидка'), value: '−' + money(discount) })
-  totals.push({ label: t('Итого'), value: money(sale.total), big: true })
+  if (discountUsd > 0) totals.push({ label: t('Скидка, $'), value: '−' + dollary(discountUsd) })
+  // Чек из одних долларов: сомониевый итог не печатаем — платить в сомони нечего
+  if (!vUsd || Number(sale.total) > 0) totals.push({ label: t('Итого'), value: money(sale.total), big: true })
+  if (vUsd) totals.push({ label: t('Итого, $'), value: dollary(totalUsd || summaUsd(lineNet)), big: true })
   // У перевода — через какой сервис: по нему покупатель и магазин ищут платёж
-  totals.push({ label: t('Оплата'), value: payLabel(sale.payment, t) + (sale.payment === 'transfer' && sale.payVia ? ` · ${sale.payVia}` : '') })
+  if (!vUsd || Number(sale.total) > 0) {
+    totals.push({ label: t('Оплата'), value: payLabel(sale.payment, t) + (sale.payment === 'transfer' && sale.payVia ? ` · ${sale.payVia}` : '') })
+  }
+  // Чем заплатили за долларовую часть и по какому курсу — покупатель сверяет сумму
+  if (vUsd) {
+    totals.push({ label: t('Оплата, $'), value: payLabel(sale.paymentUsd || 'cash', t) })
+    if (Number(sale.rate) > 0) totals.push({ label: t('Курс доллара'), value: money(sale.rate) })
+  }
   // Покупатель сверяет сдачу по чеку: сколько дал и сколько ему вернули
   if (sale.received !== null && sale.received !== undefined) {
     totals.push({ label: t('Получено'), value: money(sale.received) })
@@ -95,8 +115,8 @@ export function saleTicket(sale, { t, money, when, pharmacy = '', cashier = '', 
     docAt: nomer ? top.length : -1,
     rows: items.map((i) => ({
       name: i.name,
-      sub: qtyPriceText(i, t, money) + (i.discount > 0 ? ` · ${t('скидка')} −${money(i.discount)}` : ''),
-      value: money(lineNet(i)),
+      sub: qtyPriceText(i, t, dengi(i)) + (i.discount > 0 ? ` · ${t('скидка')} −${dengi(i)(i.discount)}` : ''),
+      value: dengi(i)(lineNet(i)),
     })),
     totals,
     ...podval(who, rekvizity, t, true, pharmacy),
@@ -199,6 +219,17 @@ export function shiftTicket(shift, totals, { t, money, when, pharmacy = '', rekv
   rows.push({ label: t('Выручка'), value: money(totals.netSales), big: true })
   // Прибыль — только тем, кому открыты финансы: кассир её не видит (1.8.13)
   if (!hideProfit) rows.push({ label: t('Прибыль'), value: money(totals.netProfit) })
+  // ── Доллары смены (1.8.37) ──
+  // Они лежат в ящике отдельно и в сомони не переводятся: своя выручка и свои способы
+  // оплаты. Долларовых продаж не было — в отчёте этих строк нет вовсе
+  const usd = Number(shift.salesUsd) || 0
+  if (usd > 0) {
+    rows.push({ label: t('Наличными, $'), value: dollary(shift.salesCashUsd || 0) })
+    rows.push({ label: t('Картой, $'), value: dollary(shift.salesCardUsd || 0) })
+    rows.push({ label: t('Переводом, $'), value: dollary(shift.salesTransferUsd || 0) })
+    rows.push({ label: t('Выручка, $'), value: dollary(usd), big: true })
+    if (!hideProfit) rows.push({ label: t('Прибыль, $'), value: dollary(shift.profitUsd || 0) })
+  }
   rows.push({ label: t('Касса на старте'), value: money(shift.openingCash) })
   if ((shift.cashIn || 0) > 0) rows.push({ label: t('Внесено в кассу'), value: '+' + money(shift.cashIn) })
   // Возврат товара поставщику «в кассу»: поставщик отдал деньги, их положили в ящик
@@ -210,6 +241,8 @@ export function shiftTicket(shift, totals, { t, money, when, pharmacy = '', rekv
   if ((shift.supplierCash || 0) > 0) rows.push({ label: t('Оплачено поставщикам (нал.)'), value: '−' + money(shift.supplierCash) })
   if ((shift.cashOut || 0) > 0) rows.push({ label: t('Изъято из кассы'), value: '−' + money(shift.cashOut) })
   rows.push({ label: t('Ожидалось в кассе'), value: money(shift.expectedCash) })
+  // Доллары в ящике: возвраты из них не выдают (их отдают в сомони по курсу чека)
+  if (usd > 0) rows.push({ label: t('Ожидалось в кассе, $'), value: dollary(shift.expectedCashUsd || 0) })
   rows.push({ label: t('Пересчитано (факт)'), value: money(shift.countedCash || 0) })
   rows.push({ label: t('Расхождение'), value: (shift.difference > 0 ? '+' : '') + money(shift.difference), big: true })
   const period = `${when(shift.openedAt)} — ${shift.closedAt ? when(shift.closedAt) : ''}`.trim()

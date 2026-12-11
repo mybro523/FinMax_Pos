@@ -60,6 +60,9 @@ const palcem = () => {
 
 export const emptyProduct = {
   name: '', barcode: '', category: '', type: '', image: '', cost: '', price: '', piecePrice: '', stock: '', minStock: '',
+  // Розничная цена в долларах (1.8.37): задана — товар продаётся за доллары по курсу чека,
+  // а «Цена продажи» остаётся снимком в сомони (для ценников и стоимости склада)
+  priceUsd: '',
   unitsPerPack: '1', looseUnits: '0', dosage: '', expiryDate: '', analogIds: [], unit: '',
   // Сколько кг (л, м) в упаковке у дробного товара: мешок муки — 50 (1.5.12). Пусто — на вес
   vesUp: '',
@@ -71,6 +74,13 @@ export const emptyProduct = {
 
 // Помощники мешка — в lib/vesUpak.js (проверяются без окна); карточка отдаёт их дальше
 export { MAX_UPP, repackAsk, repackNeeded, vesUpp, vesUpText } from '../lib/vesUpak'
+
+// Цена в долларах из поля формы: число больше нуля — она, пусто и ноль — её нет (null).
+// Так же читают это поле сервер (products.service, piecePriceIn) и касса (ops/products.mjs)
+function usdCena(v) {
+  const n = Number(String(v ?? '').replace(',', '.'))
+  return Number.isFinite(n) && n > 0 ? Math.round(n * 100) / 100 : null
+}
 
 // Из формы — в то, что уходит на сервер. Одна воронка на все страницы: раньше
 // каждая приводила числа по-своему, и «пусто» превращалось то в 0, то в NaN.
@@ -89,6 +99,9 @@ export function productPayload(f, { normalizeBarcode = (v) => v } = {}) {
     image: f.image || '',
     cost: Number(f.cost) || 0,
     price: Number(f.price) || 0,
+    // Цена в долларах (1.8.37): больше нуля — товар долларовый; пусто или ноль — обычный.
+    // Ноль нельзя пустить числом: товар стал бы долларовым за $0 и ушёл бы с кассы даром
+    priceUsd: usdCena(f.priceUsd),
     minStock: Number(f.minStock) || 0,
     dosage: (f.dosage || '').trim(),
     expiryDate: f.expiryDate || '', // пусто — сервер сохранит «без срока»
@@ -149,6 +162,9 @@ export default function ProductForm({ value, onChange, autoFocus = 'barcode', ar
   const srokOn = useModul('expiry')
   // Модуль «Сырьё и состав» (1.8.11) выключен — нет ни редактора состава, ни галочки «Сырьё»
   const rawOn = useModul('raw')
+  // Модуль «Цены в долларах» (1.8.37): выключен — поля долларовой цены нет. Но если цена
+  // товару уже задана, поле показываем всегда: иначе её было бы не убрать и не поправить
+  const usdOn = useModul('valyuta') || Number(value.priceUsd) > 0
   const dialog = useDialog()
   const fotoRef = useRef(null)
   const t = useT()
@@ -394,9 +410,24 @@ export default function ProductForm({ value, onChange, autoFocus = 'barcode', ar
         <div className="field" style={{ flex: 1 }} data-tour="pf.prices">
           <label htmlFor="pf-price">{t('Цена продажи')}</label>
           <NumberInput id="pf-price" value={value.price} onChange={(e) => { setMkDraft(null); set('price', e.target.value) }} />
-          <span className="pf-hint">{zaChto}</span>
+          <span className="pf-hint">{Number(value.priceUsd) > 0 ? t('в сомони — для ценника') : zaChto}</span>
         </div>
       </div>
+
+      {/* ── Цена в долларах (1.8.37) ── */}
+      {/* Задали — товар продаётся за доллары: касса берёт эту цену и спрашивает курс чека, а
+          «Цена продажи» в сомони остаётся снимком по курсу прихода (ценники, стоимость склада).
+          Пусто — товар обычный, сомониевый */}
+      {usdOn && (
+        <div className="row">
+          <div className="field" style={{ flex: 1 }} data-testid="pf-usd">
+            <label htmlFor="pf-price-usd">{t('Цена продажи, $')}</label>
+            <NumberInput id="pf-price-usd" value={value.priceUsd ?? ''} onChange={(e) => set('priceUsd', e.target.value)} placeholder="—" />
+            <span className="pf-hint">{Number(value.priceUsd) > 0 ? t('товар продаётся по доллару — по курсу чека') : t('пусто — товар продаётся в сомони')}</span>
+          </div>
+          <div className="field pf-spacer" style={{ flex: 1 }} aria-hidden="true" />
+        </div>
+      )}
 
       <div className="row">
         {/* В приходе «Остаток» — это сколько пришло: число уходит в строку прихода, а

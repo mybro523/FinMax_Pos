@@ -23,7 +23,7 @@ export const PRODUCT_INCLUDE = { recipe: { orderBy: { ord: 'asc' as const }, sel
 // Поля карточки, у которых сервер помнит время последней правки (common/stamps.ts):
 // по ним решается, чья правка новее, когда карточку поправили и на кассе без связи, и
 // на сайте. Остаток и срок годности сюда не входят — они живут партиями
-export const PRODUCT_CARD_FIELDS = ['name', 'barcode', 'category', 'type', 'cost', 'price', 'piecePrice', 'minStock', 'unit', 'unitsPerPack', 'dosage', 'analogIds', 'image', 'forSale', 'recipeMode'] as const
+export const PRODUCT_CARD_FIELDS = ['name', 'barcode', 'category', 'type', 'cost', 'price', 'priceUsd', 'piecePrice', 'minStock', 'unit', 'unitsPerPack', 'dosage', 'analogIds', 'image', 'forSale', 'recipeMode'] as const
 
 export const BARCODE_TAKEN = 'Товар с таким штрихкодом уже существует'
 
@@ -48,6 +48,9 @@ export function productData(dto: Record<string, any>, was?: Was) {
   if ('analogIds' in data && !Array.isArray(data.analogIds)) data.analogIds = []
   // Своя цена штуки: больше нуля — она, пусто или ноль — своей цены нет
   if ('piecePrice' in data) data.piecePrice = piecePriceIn(data.piecePrice)
+  // Цена в долларах (1.8.37): больше нуля — товар долларовый, пусто или ноль — обычный.
+  // Ноль пустить сюда нельзя: товар стал бы долларовым с ценой $0 и ушёл бы с кассы даром
+  if ('priceUsd' in data) data.priceUsd = piecePriceIn(data.priceUsd)
   oldWindowPack(data, drobPack === true, was)
   normalizePack(data, was)
   return data

@@ -15,6 +15,7 @@
 // оплатой сверяется с базой (osvezhit) и говорит, что изменилось.
 import { uppOf, lineUnits, lineGross, fitLine, pricePerPiece, isVesovoy, edinica } from './units.js'
 import { isSaleComposite, availUnitsOf, compositeCost } from './recipe.js'
+import { cenyStroki, cenaTovara, tovarVUsd, strokaVUsd } from './valyuta.js'
 
 // Больше пяти одновременно отложенных чеков у прилавка не бывает, а без предела
 // вкладки молча копились бы неделями
@@ -29,13 +30,16 @@ const newId = () => 'c' + Date.now().toString(36) + (seq++).toString(36) + Math.
 
 // discMode/discValue — скидка на весь чек (сумма или процент), см. raspredelit.
 // Пустое discValue — скидки на чек нет, строки живут со своими скидками
-export const novyChek = (n) => ({ id: newId(), n, cart: [], payment: 'cash', customerId: '', received: '', payVia: '', discMode: 'sum', discValue: '' })
+// kurs/paymentUsd (1.8.37) — курс доллара этого чека и чем платят его долларовую часть:
+// у каждого отложенного чека свои (курс мог поменяться, пока чек лежал)
+export const novyChek = (n) => ({ id: newId(), n, cart: [], payment: 'cash', customerId: '', received: '', payVia: '', discMode: 'sum', discValue: '', kurs: '', paymentUsd: 'cash' })
 
 // Чек продан — вкладка остаётся с тем же номером, а всё остальное как у нового чека:
 // корзина, оплата, клиент, «Получено» и скидка на чек. Собираем от novyChek, а не
 // перечисляем поля руками: так однажды забылась скидка на чек, и она молча
 // доставалась следующему покупателю
-export const posleProdazhi = (c) => ({ ...novyChek(c.n), id: c.id })
+// Курс остаётся: следующего покупателя обслуживают по тому же курсу (1.8.37)
+export const posleProdazhi = (c) => ({ ...novyChek(c.n), id: c.id, kurs: c.kurs || '' })
 
 // Номер нового чека — наименьший свободный: «Чек 2» читается у прилавка быстрее, чем «Чек 17»
 export function svobodnyNomer(list) {
@@ -64,6 +68,8 @@ export function razobrat(raw) {
       .map((i) => ({
         productId: i.productId,
         name: String(i.name || ''),
+        // Валюта строки (1.8.37): цена долларового товара в чеке — в долларах
+        currency: i.currency === 'usd' ? 'usd' : '',
         price: num(i.price),
         cost: num(i.cost),
         unitsPerPack: uppOf(i),
@@ -86,6 +92,8 @@ export function razobrat(raw) {
       payVia: typeof c.payVia === 'string' ? c.payVia : '',
       discMode: c.discMode === 'pct' ? 'pct' : 'sum',
       discValue: typeof c.discValue === 'string' ? c.discValue : '',
+      kurs: typeof c.kurs === 'string' ? c.kurs : '',
+      paymentUsd: ['cash', 'card', 'transfer'].includes(c.paymentUsd) ? c.paymentUsd : 'cash',
     })
   }
   if (!list.length) list.push(novyChek(1))
@@ -124,9 +132,12 @@ export function pisat(code, state) {
 //   stock — осталось меньше, чем набрано
 //   price — изменилась цена
 //   piece — цена упаковки та же, а цена штуки (своя, 1.5.11) — другая; в строке есть штуки
-const POLYA = ['productId', 'name', 'price', 'piecePrice', 'cost', 'unitsPerPack', 'unit', 'stock', 'looseUnits', 'qty', 'pieces', 'discount']
-// «Нет поля» и «пусто» — одно и то же: у строки, отложенной до 1.5.11, цены штуки нет вовсе
-const otlichaetsya = (a, b) => POLYA.some((k) => (a[k] ?? null) !== (b[k] ?? null))
+// Валюта строки (1.8.37) — тоже поле сверки: товар мог стать долларовым, пока чек лежал
+const POLYA = ['productId', 'name', 'currency', 'price', 'piecePrice', 'cost', 'unitsPerPack', 'unit', 'stock', 'looseUnits', 'qty', 'pieces', 'discount']
+// «Нет поля», «пусто» и пустая строка — одно и то же: у строки, отложенной до 1.5.11,
+// цены штуки нет вовсе, а у строки до 1.8.37 — валюты (сомони — это пустая строка)
+const znachenie = (v) => (v === undefined || v === '' ? null : v)
+const otlichaetsya = (a, b) => POLYA.some((k) => znachenie(a[k]) !== znachenie(b[k]))
 
 export function osvezhit(cart, products, mapId = (id) => id) {
   const notes = []
@@ -171,16 +182,25 @@ export function osvezhit(cart, products, mapId = (id) => id) {
       // Весовому — в его единице: граммы «штуками» кассир не прочтёт
       notes.push({ kind: 'stock', name: p.name, avail, unit: isVesovoy(p) ? edinica(p) : 'шт' })
     }
-    if (num(p.price) !== num(line.price)) {
-      notes.push({ kind: 'price', name: p.name, was: num(line.price), now: num(p.price) })
+    // ── Цена могла сменить и валюту (1.8.37) ──
+    // Товар стал долларовым (или перестал) — для кассира это та же «цена изменилась»,
+    // только показать её надо в той валюте, в какой она теперь
+    const cenaNov = cenaTovara(p)
+    const vUsdNov = tovarVUsd(p)
+    const vUsdByl = strokaVUsd(line)
+    if (num(cenaNov) !== num(line.price) || vUsdNov !== vUsdByl) {
+      // Валюту в заметке упоминаем только когда доллар и вправду при деле: у обычного
+      // чека заметка остаётся такой же, как была
+      notes.push({ kind: 'price', name: p.name, was: num(line.price), now: num(cenaNov), ...(vUsdByl || vUsdNov ? { wasUsd: vUsdByl, usd: vUsdNov } : {}) })
     }
 
     const fresh = {
       ...line,
       productId: p.id,
       name: p.name,
-      price: p.price,
-      piecePrice: p.piecePrice ?? null,
+      // Валюта, цена и цена штуки — одним местом (lib/valyuta): у долларового товара
+      // цена в долларах, и своей цены штуки у него не бывает
+      ...cenyStroki(p),
       // Составной товар (1.8.5): себестоимость — из состава
       cost: isSaleComposite(p) ? compositeCost(p, byId) : p.cost,
       unitsPerPack: upp,
@@ -190,7 +210,7 @@ export function osvezhit(cart, products, mapId = (id) => id) {
       qty: fit.qty,
       pieces: fit.pieces,
     }
-    if (num(p.price) === num(line.price) && num(fresh.pieces) > 0) {
+    if (num(cenaNov) === num(line.price) && vUsdNov === vUsdByl && num(fresh.pieces) > 0) {
       const was = pricePerPiece(line)
       const now = pricePerPiece(fresh)
       // За что цена: за штуку, у весового в мешке — за килограмм (1.5.12)
@@ -216,29 +236,47 @@ export function osvezhit(cart, products, mapId = (id) => id) {
 // mode: 'sum' — сумма в сомони, 'pct' — процент. Больше суммы чека и больше 100%
 // скидка не бывает: лишнее молча урезается. Возвращает корзину с новыми скидками
 // (ту же самую, если ничего не изменилось) и саму сумму скидки.
+//
+// ── Чек из двух валют (1.8.37) ──
+// Доллары и сомони не складываются. Процент раскладывается по каждой валюте отдельно:
+// «минус десять процентов» — и с сомониевых строк, и с долларовых, каждая в своей
+// валюте. А названная СУММА — только по сомониевым: «скину десятку» сказано про сомони,
+// долларовую часть чека она не касается. total — сумма скидки в сомони (её и показывает
+// касса в строке «Скидка»), totalUsd — скидка долларовой части, в долларах
 const kop = (x) => Math.round(x * 100) / 100
 
 export function raspredelit(cart, mode, value) {
   const gross = cart.map((i) => Math.max(0, kop(lineGross(i))))
-  const summa = kop(gross.reduce((s, g) => s + g, 0))
   const v = Number(String(value ?? '').trim().replace(',', '.'))
-  let target = 0
-  if (Number.isFinite(v) && v > 0 && summa > 0) {
-    target = mode === 'pct' ? (summa * Math.min(v, 100)) / 100 : Math.min(v, summa)
-  }
-  target = kop(target)
+  const disc = cart.map(() => 0)
 
-  // Доля каждой строки — вниз до дирама; что не разошлось, докладываем крупным строкам
-  const disc = gross.map((g) => (summa > 0 ? Math.floor((target * g) / summa * 100 + 1e-9) / 100 : 0))
-  let rest = kop(target - disc.reduce((s, d) => s + d, 0))
-  const poRazmeru = gross.map((g, i) => i).sort((a, b) => gross[b] - gross[a])
-  for (const i of poRazmeru) {
-    if (rest <= 0) break
-    const mesto = kop(gross[i] - disc[i])
-    const add = Math.min(mesto, rest)
-    disc[i] = kop(disc[i] + add)
-    rest = kop(rest - add)
+  // Раскладка по одной валюте: nomera — номера её строк в чеке
+  const razlozhit = (nomera) => {
+    const summa = kop(nomera.reduce((x, i) => x + gross[i], 0))
+    let target = 0
+    if (Number.isFinite(v) && v > 0 && summa > 0) {
+      target = mode === 'pct' ? (summa * Math.min(v, 100)) / 100 : Math.min(v, summa)
+    }
+    target = kop(target)
+    // Доля каждой строки — вниз до дирама; что не разошлось, докладываем крупным строкам
+    for (const i of nomera) disc[i] = summa > 0 ? Math.floor(((target * gross[i]) / summa) * 100 + 1e-9) / 100 : 0
+    let rest = kop(target - nomera.reduce((x, i) => x + disc[i], 0))
+    for (const i of [...nomera].sort((a, b) => gross[b] - gross[a])) {
+      if (rest <= 0) break
+      const mesto = kop(gross[i] - disc[i])
+      const add = Math.min(mesto, rest)
+      disc[i] = kop(disc[i] + add)
+      rest = kop(rest - add)
+    }
+    return kop(nomera.reduce((x, i) => x + disc[i], 0))
   }
+
+  const nomera = cart.map((i, k) => k)
+  const somoni = nomera.filter((k) => !strokaVUsd(cart[k]))
+  const usd = nomera.filter((k) => strokaVUsd(cart[k]))
+  const total = razlozhit(somoni)
+  // Суммой долларовую часть не скидываем: названы-то сомони
+  const totalUsd = mode === 'pct' && usd.length ? razlozhit(usd) : 0
 
   let changed = false
   const next = cart.map((i, k) => {
@@ -246,7 +284,7 @@ export function raspredelit(cart, mode, value) {
     changed = true
     return { ...i, discount: disc[k] }
   })
-  return { cart: changed ? next : cart, total: kop(disc.reduce((s, d) => s + d, 0)), changed }
+  return { cart: changed ? next : cart, total, totalUsd, changed }
 }
 
 // ── Сдача ──

@@ -31,6 +31,13 @@ import {
   osvezhit, sdacha, kupyury, pohozheNaKod, estBukva, raspredelit,
 } from '../lib/cheki'
 import { MAX_OTLOZH, chitatOtlozh, pisatOtlozh, otlozhitItem } from '../lib/otlozhennye'
+// ── Доллар в цене товара (1.8.37) ──
+// Долларовый товар продаётся по доллару: чек становится двухвалютным — сомониевые строки
+// в один итог, долларовые в другой. Все правила — в lib/valyuta.js
+import {
+  itogi, estUsd, cenyStroki, strokaVUsd, dollary, kursNum, usdVSomoni, chitatKurs, pisatKurs,
+  summaCheka as summaChekaIz, NUZHEN_KURS, DOLG_TOLKO_SOMONI,
+} from '../lib/valyuta'
 import { useModul } from '../lib/useModul'
 import { findByBarcode, checkout, returnGoods, openShift as openShiftOp } from '../db/ops'
 import { cancelQueued } from '../lib/offlineSales'
@@ -104,6 +111,10 @@ const valyuta = () => {
   const s = money(0)
   return s.slice(s.lastIndexOf(' ') + 1)
 }
+// ── Сумма чека словами (1.8.37) ──
+// У двухвалютного чека их две, рядом: «120 сомони + $10». Складывать нельзя — это
+// разные деньги. Чек из одних долларов — одна сумма, в долларах
+const summaCheka = (sale) => summaChekaIz(sale, money)
 // Один сравниватель на всю кассу. localeCompare с указанием языка заводит его заново
 // на каждое сравнение, а каталог в настоящем магазине — это тысячи названий
 const poAlfavitu = new Intl.Collator('ru').compare
@@ -292,6 +303,15 @@ export default function Pos() {
   }, [cart])
   const chekRef = useRef(chek)
   chekRef.current = chek
+
+  // ── Курс подставляется сам (1.8.37) ──
+  // В чеке появился товар по доллару — курс встаёт последний введённый (решение владельца
+  // 12.12.2026): кассир его видит и может поправить. Пустой чек курса не трогает
+  useEffect(() => {
+    if (!estUsd(cart) || String(chekRef.current.kurs || '').trim() !== '') return
+    const byl = chitatKurs(phCode)
+    if (byl) patch({ kurs: byl })
+  }, [cart, phCode, patch])
 
   // Скидка на чек пересчитывается при любом изменении строк: добавили товар,
   // поменяли количество, сверка с базой подняла цену — доли остаются верными
@@ -495,9 +515,10 @@ export default function Pos() {
         return [
           ...c,
           {
-            productId: p.id, name: p.name, price: p.price, cost: isSaleComposite(p) ? compositeCost(p, byId) : p.cost,
-            // Своя цена за 1 кг у товара в мешке (1.5.12): отдельные килограммы — по ней
-            piecePrice: p.piecePrice ?? null,
+            productId: p.id, name: p.name, cost: isSaleComposite(p) ? compositeCost(p, byId) : p.cost,
+            // Валюта, цена и своя цена за 1 кг (1.5.12; у товара в мешке отдельные
+            // килограммы — по ней). У долларового товара цена в долларах, своей нет (1.8.37)
+            ...cenyStroki(p),
             unitsPerPack: uppOf(p), unit: p.unit, stock: p.stock, looseUnits: p.looseUnits,
             qty: 0, pieces: add, discount: 0,
           },
@@ -575,10 +596,11 @@ export default function Pos() {
         return [
           ...c,
           {
-            productId: p.id, name: p.name, price: p.price, cost: isSaleComposite(p) ? compositeCost(p, byId) : p.cost,
-            // Своя цена штуки (1.5.11; у весового — за 1 кг): отдельные — по ней, упаковки —
-            // по цене упаковки
-            piecePrice: p.piecePrice ?? null,
+            productId: p.id, name: p.name, cost: isSaleComposite(p) ? compositeCost(p, byId) : p.cost,
+            // Валюта, цена и своя цена штуки (1.5.11; у весового — за 1 кг): отдельные —
+            // по ней, упаковки — по цене упаковки. У долларового товара цена в долларах,
+            // а своей цены штуки не бывает (1.8.37)
+            ...cenyStroki(p),
             unitsPerPack: upp, unit: p.unit, stock: p.stock, looseUnits: p.looseUnits,
             qty: addPack ? 1 : 0, pieces: addPack ? 0 : Math.min(step, avail - used), discount: 0,
           },
@@ -1026,8 +1048,17 @@ export default function Pos() {
     vernutKursor()
   }
 
-  const total = cart.reduce((s, i) => s + lineNet(i), 0)
-  const discountTotal = cart.reduce((s, i) => s + Math.min(i.discount || 0, lineGross(i)), 0)
+  // ── Два итога чека (1.8.37) ──
+  // Сомониевые строки — в один итог, долларовые — в другой, в долларах. Складывать их
+  // нельзя: это разные деньги и разные ящики, поэтому и платят за них отдельно
+  const { tjs: total, usd: totalUsd } = itogi(cart, lineNet)
+  const { tjs: discountTotal, usd: discountUsd } = itogi(cart, (i) => Math.min(i.discount || 0, lineGross(i)))
+  // В чеке есть товар по доллару — нужен курс, и появляется вторая оплата
+  const dvaItoga = estUsd(cart)
+  const kursN = kursNum(chek.kurs)
+  const setKurs = (v) => patch({ kurs: v })
+  // Долларовую часть в долг не берут: в чеке из одних долларов «в долг» не предложим
+  const tolkoUsd = dvaItoga && totalUsd > 0 && total <= 0
   // Сводка «Товаров»: каждая единица своим числом — «3 уп + 2 рулон + 5 шт + 1,5 кг».
   // Килограммы с литрами, как и упаковки с рулонами, в одно число не складываются.
   // Штуки из вскрытых пачек — в те же «шт», что и штучные товары: с переходом на «шт»
@@ -1048,9 +1079,13 @@ export default function Pos() {
   const countText = [...poEdinicam]
     .map(([u, n]) => (isVesovoy({ unit: u }) ? `${kgText(n)} ${t(u)}` : `${n} ${t(u)}`))
     .join(' + ') || `0 ${t('шт')}`
-  // Сдача считается только для наличных: картой и в долг «получено» не бывает
-  const sd = payment === 'cash' ? sdacha(total, received) : { state: 'none', diff: 0, received: null }
-  const bills = payment === 'cash' ? kupyury(total) : []
+  // Сдача считается только для наличных: картой и в долг «получено» не бывает.
+  // Доллары в сдачу не мешаются (1.8.37): за них платят отдельно, своей оплатой
+  const sd = payment === 'cash' && total > 0 ? sdacha(total, received) : { state: 'none', diff: 0, received: null }
+  const bills = payment === 'cash' && total > 0 ? kupyury(total) : []
+
+  // Чем показывать деньги строки: у долларовой — в долларах, у обычной — в сомони
+  const dengi = (i) => (strokaVUsd(i) ? dollary : money)
 
   // ── Экран покупателя (программа для Windows, второй экран моноблока) ──
   // Покупателю — корзина и итог готовыми строками, как на чеке. После оплаты на пять
@@ -1065,18 +1100,25 @@ export default function Pos() {
         cartScreen({
           cart,
           total,
+          totalUsd,
           discountTotal,
+          discountUsd,
           shop: shopName,
           lang,
           t,
           money,
-          sub: (i) => qtyPriceText(i, t, money) + (i.discount > 0 ? ` · ${t('скидка')} −${money(i.discount)}` : ''),
-          sum: (i) => money(lineNet(i)),
+          dollary,
+          // Долларовая строка и покупателю показывается в долларах (1.8.37)
+          sub: (i) => {
+            const d = strokaVUsd(i) ? dollary : money
+            return qtyPriceText(i, t, d) + (i.discount > 0 ? ` · ${t('скидка')} −${d(i.discount)}` : '')
+          },
+          sum: (i) => (strokaVUsd(i) ? dollary(lineNet(i)) : money(lineNet(i))),
         }),
       )
     } else if (thanks) showCustomer({ ...base, mode: 'thanks', total: thanks.total, change: thanks.change })
     else showCustomer({ ...base, mode: 'idle' })
-  }, [cart, total, discountTotal, thanks, shopName, lang, t])
+  }, [cart, total, totalUsd, discountTotal, discountUsd, thanks, shopName, lang, t])
   useEffect(() => {
     if (!thanks) return undefined
     const id = setTimeout(() => setThanks(null), 5000)
@@ -1107,7 +1149,9 @@ export default function Pos() {
                   ? n.unit && n.unit !== 'шт'
                     ? `«${n.name}»: ${t('цена за 1')} ${t(n.unit)} ${t('изменилась')} ${money(n.was)} → ${money(n.now)}`
                     : `«${n.name}»: ${t('цена за 1 шт изменилась')} ${money(n.was)} → ${money(n.now)}`
-                  : `«${n.name}»: ${t('цена изменилась')} ${money(n.was)} → ${money(n.now)}`,
+                  // Цена могла и сменить валюту (1.8.37): товар стал долларовым или перестал —
+                  // каждую половину показываем в своей валюте, иначе «120 → 10» не прочесть
+                  : `«${n.name}»: ${t('цена изменилась')} ${(n.wasUsd ? dollary : money)(n.was)} → ${(n.usd ? dollary : money)(n.now)}`,
         )
         .join(' · '),
     [t],
@@ -1226,6 +1270,19 @@ export default function Pos() {
       }
     }
 
+    // ── Доллар в чеке (1.8.37) ──
+    // Без курса долларовую часть не перевести в сомони — ни чек напечатать, ни в смену
+    // положить. Долларовую часть в долг не берут: чек из одних долларов в долг не пойдёт
+    if (dvaItoga && !kursN) {
+      beepError()
+      toast(t(NUZHEN_KURS), 'err')
+      return
+    }
+    if (payment === 'debt' && tolkoUsd) {
+      beepError()
+      toast(t(DOLG_TOLKO_SOMONI), 'err')
+      return
+    }
     if (payment === 'cash' && sd.state === 'short') {
       beepError()
       toast(`${t('Не хватает')} ${money(-sd.diff)}`, 'err')
@@ -1266,12 +1323,19 @@ export default function Pos() {
       const { sale, synced } = checkout({
         items: items.map((i) => ({
           productId: i.productId, name: i.name, qty: i.qty, pieces: i.pieces || 0,
+          // Валюта строки (1.8.37): у долларовой price и discount — в долларах
+          currency: strokaVUsd(i) ? 'usd' : '',
           price: i.price, piecePrice: i.piecePrice ?? null, cost: i.cost, unitsPerPack: uppOf(i), unit: i.unit || '', discount: i.discount,
         })),
         payment,
         payVia: via,
         customer,
+        // Курс чека и чем заплатили за долларовую часть
+        rate: dvaItoga ? kursN : 0,
+        paymentUsd: dvaItoga ? chek.paymentUsd || 'cash' : '',
       })
+      // Курс запоминается: следующий чек открывается с ним (решение владельца 12.12.2026)
+      if (dvaItoga) pisatKurs(phCode, kursN)
       lastSaleRef.current = {
         tempId: sale.id,
         synced,
@@ -1313,7 +1377,7 @@ export default function Pos() {
           setReceipt((r) => (r && r._key === sale.id ? { ...r, _failed: true } : r))
         })
       // Покупателю на втором экране — «Спасибо за покупку!» и сдача (если платил наличными)
-      setThanks({ total: money(sale.total), change: sd.state === 'ok' && sd.diff > 0 ? money(sd.diff) : '' })
+      setThanks({ total: summaCheka(sale), change: sd.state === 'ok' && sd.diff > 0 ? money(sd.diff) : '' })
       // Чек продан — вкладка остаётся и готова к следующему покупателю: всё как у
       // нового чека, и скидка на чек тоже (иначе она досталась бы следующему)
       patch(posleProdazhi)
@@ -1770,10 +1834,11 @@ export default function Pos() {
                         <td className="kt-name">
                           <b>{i.name}</b>
                           <div className="tag-cat">
-                            {money(i.price)}
+                            {/* Долларовый товар (1.8.37) — и цена, и сумма строки в долларах */}
+                            {dengi(i)(i.price)}
                             {vesOnly(i)
                               ? ` / ${t(edinica(i))}`
-                              : isDiv(i) && ` · ${money(pricePerPiece(i))}/${t(vesPack(i) ? edinica(i) : 'шт')}`}
+                              : isDiv(i) && ` · ${dengi(i)(pricePerPiece(i))}/${t(vesPack(i) ? edinica(i) : 'шт')}`}
                             {/* На телефоне колонки «В уп.» нет — число переезжает сюда */}
                             {isDiv(i) && (
                               <span className="kt-upp-m"> · {t('в уп.')} {vesPack(i) ? `${drob(packPieces(i))} ${t(edinica(i))}` : uppOf(i)}</span>
@@ -1875,7 +1940,7 @@ export default function Pos() {
                               onFocus={() => snapLine(i.productId)}
                               placeholder="0"
                               readOnly={obshchaya}
-                              title={obshchaya ? t('Скидка задана на весь чек') : t('Скидка на позицию, сомони')}
+                              title={obshchaya ? t('Скидка задана на весь чек') : strokaVUsd(i) ? t('Скидка на позицию, доллары') : t('Скидка на позицию, сомони')}
                               aria-label={t('Скидка')}
                             />
                           ) : (
@@ -1883,8 +1948,8 @@ export default function Pos() {
                           )}
                         </td>
                         <td className="num kt-sum">
-                          {i.discount > 0 && <div className="tag-cat" style={{ textDecoration: 'line-through' }}>{money(lineGross(i))}</div>}
-                          <b>{money(lineNet(i))}</b>
+                          {i.discount > 0 && <div className="tag-cat" style={{ textDecoration: 'line-through' }}>{dengi(i)(lineGross(i))}</div>}
+                          <b>{dengi(i)(lineNet(i))}</b>
                         </td>
                         <td className="num kt-del">
                           {/* Отложить товар (1.8.15): уходит в список «Отложенные товары» (раздел
@@ -1946,20 +2011,75 @@ export default function Pos() {
                   )}
                 </div>
               )}
-              <div className="total-row"><span>{t('Сумма')}</span><span>{money(total + discountTotal)}</span></div>
-              <div className="total-row"><span>{t('Скидка')}</span><span>{discountTotal > 0 ? '−' : ''}{money(discountTotal)}</span></div>
+              <div className="total-row"><span>{t('Сумма')}</span><span>{money(total + discountTotal)}{dvaItoga ? ` + ${dollary(totalUsd + discountUsd)}` : ''}</span></div>
+              <div className="total-row"><span>{t('Скидка')}</span><span>{discountTotal > 0 || discountUsd > 0 ? '−' : ''}{money(discountTotal)}{dvaItoga ? ` + ${dollary(discountUsd)}` : ''}</span></div>
               <div className="total-row"><span>{t('Товаров')}</span><span>{cart.length ? countText : '0'}</span></div>
-              <div className="total-row big"><span>{t('Итого')}</span><SummaItogo text={money(total)} /></div>
+              {/* ── Два итога (1.8.37) ── */}
+              {/* Доллары и сомони не складываются: за них платят отдельно, и в ящике они
+                  лежат отдельно. Чек из одних долларов — сомониевый итог не показываем */}
+              {!tolkoUsd && <div className="total-row big"><span>{t('Итого')}</span><SummaItogo text={money(total)} /></div>}
+              {dvaItoga && (
+                <div className="total-row big" data-testid="kassa-itogo-usd"><span>{t('Итого, $')}</span><SummaItogo text={dollary(totalUsd)} /></div>
+              )}
+              {dvaItoga && (
+                <div className="kassa-kurs" data-testid="kassa-kurs">
+                  <label htmlFor="kassa-kurs-pole">{t('Курс доллара')}</label>
+                  <NumberInput
+                    id="kassa-kurs-pole"
+                    className="kk-input"
+                    value={chek.kurs}
+                    onChange={(e) => setKurs(e.target.value)}
+                    placeholder="9.20"
+                    aria-label={t('Курс доллара')}
+                  />
+                  <span className={'kk-hint' + (kursN > 0 ? '' : ' err')}>
+                    {kursN > 0 ? `${dollary(totalUsd)} = ${money(usdVSomoni(totalUsd, kursN))}` : t('Укажите курс доллара')}
+                  </span>
+                </div>
+              )}
             </div>
 
             <div className="kassa-oplata">
               <div className="pay-methods" data-tour="pos.pay-methods">
                 {Object.entries(PAYMENTS).filter(([key]) => key !== 'debt' || can('pos.debt')).map(([key, m]) => (
-                  <button key={key} className={payment === key ? 'active' : ''} onClick={() => vybratOplatu(key)}>
+                  <button
+                    key={key}
+                    className={payment === key ? 'active' : ''}
+                    // Чек из одних долларов в долг не берут (1.8.37): кнопка выключена,
+                    // а почему — в подсказке
+                    disabled={key === 'debt' && tolkoUsd}
+                    title={key === 'debt' && tolkoUsd ? t(DOLG_TOLKO_SOMONI) : undefined}
+                    onClick={() => vybratOplatu(key)}
+                  >
                     <span className="ic"><m.Icon size={19} /></span>{t(m.label)}
                   </button>
                 ))}
               </div>
+
+              {/* ── Чем платят за долларовую часть (1.8.37) ── */}
+              {/* Отдельная оплата: сомони кладут в один ящик, доллары — в другой. В долг
+                  долларовая часть не идёт вовсе: за неё платят сейчас */}
+              {dvaItoga && (
+                <div className="field" data-testid="kassa-oplata-usd">
+                  <label>{t('Чем платят за долларовую часть')} — {dollary(totalUsd)}</label>
+                  <div className="pay-methods pay-methods-usd">
+                    {['cash', 'card', 'transfer'].map((key) => {
+                      const Znachok = PAYMENTS[key].Icon
+                      return (
+                        <button
+                          key={key}
+                          className={(chek.paymentUsd || 'cash') === key ? 'active' : ''}
+                          data-testid={`kassa-usd-${key}`}
+                          onClick={() => { patch({ paymentUsd: key }); vernutKursor() }}
+                        >
+                          <span className="ic"><Znachok size={18} /></span>{t(PAYMENTS[key].label)}
+                        </button>
+                      )
+                    })}
+                  </div>
+                  {payment === 'debt' && <div className="note warn" style={{ marginTop: 6 }}>{t(DOLG_TOLKO_SOMONI)}</div>}
+                </div>
+              )}
 
               {payment === 'transfer' && (
                 <div className="field" data-tour="pos.pay-via">
@@ -2088,7 +2208,9 @@ export default function Pos() {
         <div className="kassa-mbar" data-testid="kassa-mbar">
           <div className="kmb-sum">
             <span>{t('Итого')}</span>
-            <SummaPolosa text={money(total)} />
+            <SummaPolosa text={tolkoUsd ? dollary(totalUsd) : money(total)} />
+            {/* Долларовая часть — своей суммой: складывать её с сомони нельзя (1.8.37) */}
+            {dvaItoga && !tolkoUsd && <small data-testid="kmb-usd">+ <span className="kmb-nw">{dollary(totalUsd)}</span></small>}
             {/* Сумма — неразрывно: узкая колонка переносит строку после «Не хватает» */}
             {sd.state === 'short' && <small>{t('Не хватает')} <span className="kmb-nw">{money(-sd.diff)}</span></small>}
           </div>
@@ -2376,7 +2498,7 @@ function Receipt({ sale, onClose, onCancel }) {
       {confirm ? (
         <div className="otmena-confirm" data-testid="otmena-confirm">
           <div className="note err" style={{ marginTop: 14 }}>
-            <b>{tr('Отменить продажу на')} {money(sale.total)}?</b>
+            <b>{tr('Отменить продажу на')} {summaCheka(sale)}?</b>
             <div style={{ marginTop: 4 }}>
               {tr('Товар вернётся на склад')}, {otmenaDengi(sale)}. {tr('Товары снова окажутся в корзине — можно поправить и провести заново.')}
             </div>

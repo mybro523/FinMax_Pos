@@ -9,6 +9,9 @@ import { fmtDateTime, chekNomer } from '../lib/time'
 import { useT } from '../lib/i18n'
 import { spisokChekov } from '../lib/otchety'
 import { isOtmena } from '../lib/otmena'
+// Доллар в цене товара (1.8.37): у двухвалютного чека одной суммы не бывает — сомониевая
+// и долларовая части стоят рядом (lib/valyuta.js)
+import { summaCheka } from '../lib/valyuta'
 import { sEdinicami } from '../lib/units'
 import { saleTicket } from '../lib/ticket'
 import { getRekvizity } from '../lib/rekvizity'
@@ -95,7 +98,7 @@ export function ChekiOkno({ title, sales, returns, onClose, top, empty }) {
     <Modal wide title={<><span className="ic"><LuReceipt size={18} /></span>{title}</>} onClose={onClose}>
       {top}
       <div className="tag-cat" style={{ margin: '4px 0 8px' }}>
-        {t('Чеков')}: {list.itogo.cheki} · {t('на')} {money(list.itogo.sum)}
+        {t('Чеков')}: {list.itogo.cheki} · {t('на')} {summaCheka({ total: list.itogo.sum, totalUsd: list.itogo.sumUsd }, money)}
         {list.itogo.otmeneno > 0 ? ` · ${t('Отменено чеков')}: ${list.itogo.otmeneno}` : ''}
         {rows.length > 0 ? ` · ${t('нажмите на чек, чтобы открыть его')}` : ''}
       </div>
@@ -134,7 +137,7 @@ export function ChekiOkno({ title, sales, returns, onClose, top, empty }) {
                 </td>
                 <td className="num" data-label={t('Позиций')}>{r.positions}</td>
                 <td className="num" data-label={t('Сумма')}>
-                  <b style={r.otmena ? { textDecoration: 'line-through', color: 'var(--muted)' } : undefined}>{money(r.total)}</b>
+                  <b style={r.otmena ? { textDecoration: 'line-through', color: 'var(--muted)' } : undefined}>{summaCheka(r, money)}</b>
                 </td>
               </tr>
             ))}

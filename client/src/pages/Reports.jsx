@@ -12,6 +12,7 @@ import { startOfDay, startOfDaysAgo, fmtShort, fmtDateTime } from '../lib/time'
 import { useT } from '../lib/i18n'
 import { periodFinance } from '../lib/finance'
 import { opuFinance } from '../lib/opu'
+import { dollary } from '../lib/valyuta'
 import ExportPechat from '../components/ExportPechat'
 import OpuSheet from '../components/OpuSheet'
 import { ChekiOkno } from '../components/Cheki'
@@ -241,6 +242,18 @@ function Opu({ onExcelRef }) {
     [t('Касса'), d.kassa, 'big'],
   ]
 
+  // ── Товары, проданные по доллару (1.8.37) ──
+  // Отдельной таблицей, в долларах: в строках выше они уже посчитаны в сомони по курсу
+  // своего чека, а здесь видно, сколько из этого продано по доллару. Долларовых продаж
+  // за период не было — таблицы нет вовсе, отчёт выглядит точно как раньше
+  const rowsUsd = d.prodazhaUsd > 0
+    ? [
+        [t('Продажа, $'), d.prodazhaUsd],
+        [t('Себестоимость, $'), d.sebestoimostUsd],
+        [t('Валовой доход, $'), d.valovoyUsd, 'b'],
+      ]
+    : []
+
   // Экспорт таблицы ОПУ в Excel — кнопка живёт в шапке раздела
   const opuExcel = () =>
     skachatXlsx({
@@ -251,7 +264,8 @@ function Opu({ onExcelRef }) {
         { header: t('Показатель'), key: 'p', width: 32 },
         { header: t('Сумма'), key: 's', width: 18, money: true },
       ],
-      rows: rows.map(([label, v]) => ({ p: label, s: Number(v) || 0 })),
+      // Долларовые строки — своими подписями («Продажа, $»): суммы в них в долларах
+      rows: [...rows, ...rowsUsd].map(([label, v]) => ({ p: label, s: Number(v) || 0 })),
     })
   if (onExcelRef) onExcelRef.current = opuExcel
 
@@ -304,6 +318,28 @@ function Opu({ onExcelRef }) {
           </tbody>
         </table>
       </div>
+
+      {/* ── Товары, проданные по доллару (1.8.37) ── */}
+      {rowsUsd.length > 0 && (
+        <div className="panel mt opu-panel" data-testid="opu-usd" style={{ padding: 0 }}>
+          <table className="opu-table">
+            <thead><tr><th>{t('Продано по доллару')}</th><th className="num">{t('Сумма')}</th></tr></thead>
+            <tbody>
+              {rowsUsd.map(([label, v, kind]) => (
+                <tr key={label} className={kind ? 'opu-' + kind : ''}>
+                  <td>{label}</td>
+                  <td className="num">{kind ? <b>{dollary(v)}</b> : dollary(v)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      {rowsUsd.length > 0 && (
+        <p className="tag-cat no-print" style={{ marginTop: 8, lineHeight: 1.6, maxWidth: 720 }}>
+          {t('Долларовые продажи посчитаны и в строках выше — в сомони по курсу своего чека')}: <b>{money(d.prodazhaUsdTjs)}</b>
+        </p>
+      )}
 
       <p className="tag-cat no-print" style={{ marginTop: 10, lineHeight: 1.6, maxWidth: 720 }}>
         {t('Валовой доход = Выручка − Себестоимость. Чистый доход = Выручка − Себестоимость − Оплата поставщику − Все расходы + Прочие доходы. Касса = Продажа − Оплата поставщику − Все расходы + Прочие доходы.')}{' '}

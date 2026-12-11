@@ -5,7 +5,7 @@
 // партия со своим сроком годности; закупочная цена товара после прихода становится
 // средневзвешенной между тем, что лежало, и тем, что привезли.
 import { recipeOf } from '../catalog.mjs'
-import { bodyOf, checker, expiryOk, MAX_MONEY, MAX_UPP, sumOk, unitsOk } from '../check.mjs'
+import { bodyOf, checker, expiryOk, MAX_MONEY, MAX_RATE, MAX_UPP, sumOk, unitsOk } from '../check.mjs'
 import { bad, inTx, newId } from '../db.mjs'
 import { enqueue, putDoc } from '../docs.mjs'
 import { recordEdit } from '../edits.mjs'
@@ -58,6 +58,13 @@ export function createArrival(ctx, raw) {
     packChanged: it?.packChanged === true,
     // Прежние цены были за прежнюю упаковку (185 за кг) — перевести на новую (как у сервера)
     packScale: it?.packScale === true,
+    // ── Валюта строки (1.8.37) ──
+    // Строку ввели в долларах: cost и price тут всё равно в сомони (окно пересчитало их по
+    // курсу), а priceUsd — розничная цена в долларах. Число — товар становится долларовым;
+    // пусто — перестаёт им быть. Валюты нет — строка в сомони, как все прежние
+    currency: it?.currency === 'usd' ? 'usd' : '',
+    rate: it?.rate === undefined || it?.rate === null || it?.rate === '' ? null : c.num(it.rate, `items.${n}.rate`, { max: MAX_RATE }),
+    priceUsd: it?.priceUsd === undefined || it?.priceUsd === null || it?.priceUsd === '' ? null : c.num(it.priceUsd, `items.${n}.priceUsd`, { max: MAX_MONEY }),
   }))
   c.done()
 
@@ -273,6 +280,15 @@ export function createArrival(ctx, raw) {
     items.forEach((it) => { if (it.price !== null && it.price !== undefined) newPrice.set(it.productId, toCents(D(it.price))) })
     const newPiece = new Map()
     items.forEach((it) => { if (it.piecePrice !== undefined) newPiece.set(it.productId, pieceCentsIn(it.piecePrice)) })
+    // Цена в долларах (1.8.37): цену продажи назначили в долларах — товар продаётся по
+    // доллару; назначили в сомони — перестаёт. Цену не трогали — всё остаётся как было
+    const newPriceUsd = new Map()
+    items.forEach((it, n) => {
+      if (it.price === null || it.price === undefined) return
+      const upp = lines[n].upp
+      const usd = it.currency === 'usd' && it.priceUsd !== null && D(it.priceUsd).gt(0)
+      newPriceUsd.set(it.productId, usd ? costCInPack(toCents(D(it.priceUsd)), upp, uppOf(byId.get(it.productId))) : null)
+    })
     // И свой товар тоже: в среднюю закупочную он не идёт, а цену продажи в приходе ему назначают так же
     for (const pid of new Set([...agg.keys(), ...svoi])) {
       const p = byId.get(pid)
@@ -281,6 +297,10 @@ export function createArrival(ctx, raw) {
       if (newPrice.has(pid) && newPrice.get(pid) !== p.priceC) {
         set.priceC = newPrice.get(pid)
         was.priceC = p.priceC
+      }
+      if (newPriceUsd.has(pid) && newPriceUsd.get(pid) !== (p.priceUsdC ?? null)) {
+        set.priceUsdC = newPriceUsd.get(pid)
+        was.priceUsdC = p.priceUsdC ?? null
       }
       let piece = newPiece.has(pid) ? newPiece.get(pid) : p.pieceC ?? null
       if (piece !== null && !opensPack(p)) piece = null
@@ -307,6 +327,8 @@ export function createArrival(ctx, raw) {
             cost: lines[n].cost.toNumber(),
             ...(items[n].price !== null && items[n].price !== undefined ? { price: items[n].price } : {}),
             ...(items[n].piecePrice !== undefined ? { piecePrice: items[n].piecePrice } : {}),
+            // Валюта строки (1.8.37): по ней сервер ставит товару цену в долларах
+            ...(items[n].currency === 'usd' ? { currency: 'usd', rate: items[n].rate, priceUsd: items[n].priceUsd } : {}),
             ...(items[n].packChanged && packMoved.has(items[n].productId) ? { packChanged: true, ...(packScaled.has(items[n].productId) ? { packScale: true } : {}) } : {}),
             // Пометка «это свой товар»: сырьё мы уже списали сами и шлём выпуск отдельной операцией —
             // серверу надо знать, что по этой строке он сам ничего не кладёт и не считает

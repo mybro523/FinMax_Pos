@@ -179,3 +179,59 @@ test('переключение валюты не меняет сумму: сом
   const back = { ...l, usd, base: String(usdToTjs(usd, rate)) }
   assert.equal(lineTotal(back), lineTotal(l), 'итог строки тот же')
 })
+
+// ── Доллар в цене товара (1.8.37) ──
+// Валюта теперь у СТРОКИ прихода: телефон вводят по доллару, воду по сомони — в одной
+// накладной. Долларовая цена продажи делает товар долларовым, и касса продаёт его по
+// доллару. Товар с долларовой ценой не должен терять её молча
+const tel = { id: 'tel', name: 'Телефон', barcode: '4870003', unit: 'шт', unitsPerPack: 1, cost: 545, price: 1090, priceUsd: 100 }
+
+test('строка долларового товара помнит прежнюю цену в долларах', () => {
+  const l = lineFromProduct(tel)
+  assert.equal(l.cur, 'tjs', 'валюта ввода — по накладной, её ставит форма')
+  assert.equal(l.priceUsd, '')
+  assert.equal(l.priceUsd0, 100)
+  assert.equal(lineFromProduct(par).priceUsd0, null, 'у сомониевого товара долларовой цены не было')
+})
+
+test('строка в долларах уходит с валютой, курсом и долларовой ценой', () => {
+  const l = line(tel, { cur: 'usd', usd: '60', base: '654', priceUsd: '120', price: '1308' })
+  const it = toItem(l, '10.9')
+  assert.equal(it.currency, 'usd')
+  assert.equal(it.rate, 10.9)
+  assert.equal(it.priceUsd, 120)
+  assert.equal(it.price, 1308, 'цена продажи в сомони — пересчёт по курсу, по ней ценники')
+  assert.equal(it.cost, 654, 'цена поставщика в базу идёт в сомони')
+})
+
+test('долларовая цена не изменилась — цену продажи всё равно шлём: иначе товар не станет долларовым', () => {
+  // Сомони вышли те же (1090), но товар был сомониевым — сервер узнает об этом только по цене
+  const l = line(par, { cur: 'usd', priceUsd: '10', price: '150' })
+  assert.equal(toItem(l, '15').price, 150)
+  // Цена в долларах та же, что была, — слать нечего
+  const same = line(tel, { cur: 'usd', priceUsd: '100', price: '1090' })
+  assert.equal(toItem(same, '10.9').price, undefined)
+})
+
+test('поле долларовой цены оставили пустым — долларовая цена товара не трогается', () => {
+  // Так бывает, когда курс вписали после переключения валюты: поле очистилось, а цену
+  // менять не собирались. Цена продажи не уходит — сервер оставит товар долларовым
+  const l = line(tel, { cur: 'usd', priceUsd: '', price: '1090' })
+  const it = toItem(l, '10.9')
+  assert.equal(it.price, undefined, 'цену продажи не шлём — долларовая цена уцелеет')
+  assert.equal(it.currency, 'usd', 'но цена поставщика всё равно в долларах')
+})
+
+test('строку перевели в сомони — товар перестаёт быть долларовым, и сервер об этом узнает', () => {
+  const l = line(tel, { cur: 'tjs', priceUsd: '', price: '1090' })
+  const it = toItem(l, '10.9')
+  assert.equal(it.price, 1090, 'цена уходит, хотя число то же: по ней сервер снимет доллар')
+  assert.equal(it.currency, undefined)
+  assert.equal(it.priceUsd, undefined)
+})
+
+test('сомониевая строка сомониевого товара ничего лишнего не шлёт', () => {
+  const it = toItem(line(par, { price: '150' }), '10.9')
+  assert.equal(it.currency, undefined)
+  assert.equal(it.price, undefined)
+})

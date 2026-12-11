@@ -18,8 +18,9 @@ const pill = { id: 'p1', name: 'Парацетамол', price: 200, cost: 120, 
 // Неделимый бинт
 const bint = { id: 'p2', name: 'Бинт', price: 40, cost: 18, unitsPerPack: 1, unit: 'шт', stock: 10, looseUnits: 0 }
 
+// currency (1.8.37): '' — строка в сомони, 'usd' — продаётся по доллару
 const line = (p, extra = {}) => ({
-  productId: p.id, name: p.name, price: p.price, cost: p.cost, unitsPerPack: p.unitsPerPack,
+  productId: p.id, name: p.name, currency: '', price: p.price, cost: p.cost, unitsPerPack: p.unitsPerPack,
   unit: p.unit, stock: p.stock, looseUnits: p.looseUnits, qty: 1, pieces: 0, discount: 0, ...extra,
 })
 
@@ -414,4 +415,59 @@ test('ничего не изменилось — корзина возвраща
 test('запятая в сумме принимается как точка', () => {
   const r = raspredelit([line(bint)], 'sum', '2,5')
   assert.equal(r.total, 2.5)
+})
+
+// ── Доллар в цене товара (1.8.37) ──
+// Товару задали цену в долларах — строка чека сама становится долларовой, а своя цена
+// штуки у неё пропадает (у долларового товара её не бывает). Скидка на чек раскладывается
+// по каждой валюте отдельно: доллары на сомони не переносятся
+const telefon = { id: 'p9', name: 'Телефон', price: 1090, priceUsd: 100, cost: 800, unitsPerPack: 1, unit: 'шт', stock: 4, looseUnits: 0 }
+
+test('товару задали цену в долларах — строка чека становится долларовой', () => {
+  const cart = [line(telefon, { price: 1090 })]
+  const r = osvezhit(cart, [telefon])
+  assert.equal(r.changed, true)
+  assert.equal(r.cart[0].currency, 'usd')
+  assert.equal(r.cart[0].price, 100, 'цена строки — в долларах')
+  assert.equal(r.cart[0].piecePrice, null, 'у долларового товара своей цены штуки не бывает')
+  assert.deepEqual(r.notes, [{ kind: 'price', name: 'Телефон', was: 1090, now: 100, wasUsd: false, usd: true }])
+})
+
+test('цену товара перевели назад в сомони — строка чека тоже', () => {
+  const cart = [line(telefon, { currency: 'usd', price: 100 })]
+  const r = osvezhit(cart, [{ ...telefon, priceUsd: null }])
+  assert.equal(r.changed, true)
+  assert.equal(r.cart[0].currency, '')
+  assert.equal(r.cart[0].price, 1090)
+  assert.deepEqual(r.notes, [{ kind: 'price', name: 'Телефон', was: 100, now: 1090, wasUsd: true, usd: false }])
+})
+
+test('долларовая строка не изменилась — чек остаётся тем же', () => {
+  const cart = [line(telefon, { currency: 'usd', price: 100, piecePrice: null })]
+  const r = osvezhit(cart, [telefon])
+  assert.equal(r.changed, false)
+  assert.equal(r.cart, cart)
+})
+
+test('скидка процентом: каждая валюта считается от своей суммы', () => {
+  // Сомони: 200 + 40 = 240 → 10% = 24. Доллары: $100 → 10% = $10
+  const r = raspredelit([line(pill), line(bint), line(telefon, { currency: 'usd', price: 100 })], 'pct', '10')
+  assert.deepEqual(r.cart.map((i) => i.discount), [20, 4, 10])
+  assert.equal(r.total, 24, 'сомониевый итог скидки')
+  assert.equal(r.totalUsd, 10, 'долларовый — свой')
+})
+
+test('скидка суммой — только по сомониевым строкам: доллары суммой не скидывают', () => {
+  const r = raspredelit([line(pill), line(telefon, { currency: 'usd', price: 100 })], 'sum', '20')
+  assert.equal(r.cart[0].discount, 20)
+  assert.equal(r.cart[1].discount, 0, 'долларовая строка скидку суммой в сомони не берёт')
+  assert.equal(r.total, 20)
+  assert.equal(r.totalUsd, 0)
+})
+
+test('чек целиком в долларах: скидка суммой в сомони ничего не трогает', () => {
+  const cart = [line(telefon, { currency: 'usd', price: 100 })]
+  const r = raspredelit(cart, 'sum', '50')
+  assert.equal(r.total, 0)
+  assert.equal(r.cart[0].discount, 0)
 })

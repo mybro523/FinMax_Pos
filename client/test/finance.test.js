@@ -252,3 +252,66 @@ test('пустая смена не ломается', () => {
   assert.equal(s.netSales, 0)
   assert.equal(s.netProfit, 0)
 })
+
+// ── Доллар в цене товара (1.8.37) ──
+// Отчёты ведутся в сомони. Долларовая часть чека входит в них по курсу ЭТОГО чека —
+// иначе деньги за долларовый товар из отчёта пропадали бы. Рядом она видна и в долларах.
+const usdSale = (over = {}) => sale({ total: 0, cost: 0, profit: 0, totalUsd: 10, costUsd: 6, profitUsd: 4, rate: 10.9, paymentUsd: 'cash', ...over })
+
+test('долларовая часть входит в сомониевые итоги по курсу своего чека', () => {
+  // Чек на $10 при курсе 10,9 — это 109 сомони; себестоимость $6 → 65,4
+  const f = periodFinance({ sales: [usdSale()], from })
+  assert.equal(f.revenue, 109)
+  assert.equal(f.cost, 65.4)
+  assert.equal(f.profit, 43.6, 'прибыль чека тоже по его курсу: $4 × 10,9')
+  // И отдельно в долларах — чтобы долларовое было видно в отчётах
+  assert.equal(f.hasUsd, true)
+  assert.equal(f.revenueUsd, 10)
+  assert.equal(f.costUsd, 6)
+  assert.equal(f.profitUsd, 4)
+  assert.equal(f.revenueUsdTjs, 109)
+})
+
+test('у каждого чека свой курс — выдуманного среднего нет', () => {
+  const f = periodFinance({ sales: [usdSale(), usdSale({ rate: 11.5 })], from })
+  assert.equal(f.revenue, 109 + 115)
+  assert.equal(f.revenueUsd, 20)
+})
+
+test('смешанный чек: сомониевая часть и долларовая складываются в сомони', () => {
+  const f = periodFinance({ sales: [usdSale({ total: 100, cost: 60, profit: 40 })], from })
+  assert.equal(f.revenue, 209)
+  assert.equal(f.cost, 125.4)
+})
+
+test('без долларовых продаж отчёт о них молчит', () => {
+  const f = periodFinance({ sales: [sale()], from })
+  assert.equal(f.hasUsd, false)
+  assert.equal(f.revenueUsd, 0)
+  assert.equal(f.revenue, 100)
+})
+
+test('за долларовую часть платят отдельно: она ложится в свой способ, а не в чужой', () => {
+  const f = periodFinance({ sales: [usdSale({ total: 100, payment: 'card', paymentUsd: 'cash' })], from })
+  assert.equal(f.byPay.card, 100, 'сомониевая часть — картой')
+  assert.equal(f.byPay.cash, 109, 'долларовая — наличными, в сомони по курсу')
+  assert.equal(f.byPayUsd.cash, 10, 'и она же в долларах')
+})
+
+test('чек в долг: долларовую часть в долг не берут — она в наличных', () => {
+  const f = periodFinance({ sales: [usdSale({ total: 100, payment: 'debt', paymentUsd: '' })], from })
+  assert.equal(f.byPay.debt, 100)
+  assert.equal(f.byPay.cash, 109)
+})
+
+test('долларовая часть переводом попадает и в разбивку по сервисам', () => {
+  const f = periodFinance({ sales: [usdSale({ payment: 'transfer', paymentUsd: 'transfer', payVia: 'Alif' })], from })
+  assert.equal(f.byPay.transfer, 109)
+  assert.deepEqual(f.transferBy, [{ via: 'Alif', amount: 109 }])
+})
+
+test('курс в чеке потерян — долларовую часть пересчитывать нечем, сомониевая не портится', () => {
+  const f = periodFinance({ sales: [usdSale({ total: 100, rate: 0 })], from })
+  assert.equal(f.revenue, 100)
+  assert.equal(f.revenueUsd, 10, 'в долларах она всё равно видна')
+})

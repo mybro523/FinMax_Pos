@@ -848,32 +848,54 @@ export class SyncService {
     // на сайте. Не сошлось с тем, что прислала касса, — чек испорчен или подделан
     let total = D(0)
     let cost = D(0)
+    // ── Долларовая часть чека (1.8.37) ──
+    // У долларовой строки цена и скидка в долларах, а себестоимость — в сомони: складывать
+    // её с сомониевыми строками нельзя. Поэтому считаем два итога, каждый со своей
+    // себестоимостью, и каждый сверяем со своим числом из кассы
+    let totalUsd = D(0)
+    let costUsd = D(0)
+    const kurs = D(p.rate ?? 0)
     const lines = p.items.map((i) => {
       const units = i.qty * i.unitsPerPack + i.pieces
       const unit = i.unit ?? known.get(i.productId)?.unit ?? null
       // Упаковки — по цене упаковки, штуки — по цене штуки из чека (своя, если была)
       const gross = grossOf({ ...i, unit })
       const discount = Prisma.Decimal.min(Prisma.Decimal.max(0, D(i.discount)), gross)
-      total = total.plus(gross.minus(discount))
-      cost = cost.plus(D(i.cost).dividedBy(i.unitsPerPack).times(units))
+      const sebes = D(i.cost).dividedBy(i.unitsPerPack).times(units)
+      if (i.currency === 'usd') {
+        if (!kurs.gt(0)) throw new Reject('В чеке есть товар по доллару, а курса нет')
+        totalUsd = totalUsd.plus(gross.minus(discount))
+        costUsd = costUsd.plus(sebes.dividedBy(kurs))
+      } else {
+        total = total.plus(gross.minus(discount))
+        cost = cost.plus(sebes)
+      }
       return { ...i, unit, units, discount }
     })
     // Скидку, срезанную до суммы позиции, касса считает точно, а присылает уже
     // округлённой — и итог расходится на дирам с позиции. Это не порча и не подделка.
     // Чек напечатан с суммой кассы — она и записывается; отказ — когда разница больше
     const slack = D(0.01).times(lines.length)
-    if (cents(total).minus(p.total).abs().gt(slack) || cents(cost).minus(p.cost).abs().gt(slack)) {
+    if (
+      cents(total).minus(p.total).abs().gt(slack) ||
+      cents(cost).minus(p.cost).abs().gt(slack) ||
+      cents(totalUsd).minus(p.totalUsd).abs().gt(slack) ||
+      cents(costUsd).minus(p.costUsd).abs().gt(slack)
+    ) {
       throw new Reject('Суммы чека не сходятся с его позициями')
     }
     total = D(p.total)
     cost = D(p.cost)
+    totalUsd = D(p.totalUsd)
+    costUsd = D(p.costUsd)
 
     await this.checkPrices(
       tx,
       ctx,
       p,
       // Единица истории — из карточки, единица чека — какой касса читала свою цену
-      lines.filter((l) => known.has(l.productId)).map((l) => ({ ...l, name: known.get(l.productId)!.name, unit: known.get(l.productId)!.unit, lineUnit: l.unit })),
+      // Долларовые строки не сверяем: их цена в долларах, а история цен ведётся в сомони
+      lines.filter((l) => known.has(l.productId) && l.currency !== 'usd').map((l) => ({ ...l, name: known.get(l.productId)!.name, unit: known.get(l.productId)!.unit, lineUnit: l.unit })),
     )
 
     const unitsById = new Map<string, number>()
@@ -929,6 +951,14 @@ export class SyncService {
         total,
         cost,
         profit: total.minus(cost),
+        // Долларовая часть — своими суммами, в долларах (1.8.37)
+        totalUsd,
+        costUsd,
+        profitUsd: totalUsd.minus(costUsd),
+        rate: totalUsd.gt(0) ? kurs : null,
+        // Долларовую часть в долг не берут: касса прежней версии способа не прислала —
+        // считаем, что за доллары заплатили наличными
+        paymentUsd: totalUsd.gt(0) ? p.paymentUsd || (p.payment === 'debt' ? 'cash' : p.payment) : null,
         payment: p.payment,
         payVia: p.payVia,
         customerId,
@@ -948,6 +978,7 @@ export class SyncService {
             unit: l.unit,
             cost: D(l.cost),
             discount: l.discount,
+            currency: l.currency,
           })),
         },
       },

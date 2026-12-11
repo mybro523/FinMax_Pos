@@ -39,6 +39,8 @@ const FIELDS = {
   price: { col: 'priceC', toDb: (v) => toCents(v), fromRow: (r) => fromCents(r.priceC) },
   // Своя цена штуки (1.5.11): пусто — своей нет (NULL)
   piecePrice: { col: 'pieceC', toDb: (v) => pieceCentsIn(v), fromRow: (r) => (r.pieceC === null || r.pieceC === undefined ? null : fromCents(r.pieceC)) },
+  // Розничная цена в долларах (1.8.37): число — товар продаётся за доллары; пусто — обычный
+  priceUsd: { col: 'priceUsdC', toDb: (v) => pieceCentsIn(v), fromRow: (r) => (r.priceUsdC === null || r.priceUsdC === undefined ? null : fromCents(r.priceUsdC)) },
   // Закупочная цена — основа для пересчёта средней цены: что «знает сервер» (sCostC)
   cost: { col: 'sCostC', also: 'costC', toDb: (v) => toCents(v), fromRow: (r) => fromCents(r.costC) },
   minStock: { col: 'minStock' },
@@ -93,6 +95,9 @@ function readFields(raw) {
   // Своя цена штуки: пусто или ноль — своей нет; не прислана — не трогали
   if (dto.piecePrice === null || dto.piecePrice === '' || dto.piecePrice === 0) out.piecePrice = null
   else take('piecePrice', c.num(dto.piecePrice, 'piecePrice', { ...opt, max: MAX_MONEY }))
+  // Цена в долларах: пусто или ноль — товар обычный, сомониевый; не прислана — не трогали
+  if (dto.priceUsd === null || dto.priceUsd === '' || dto.priceUsd === 0) out.priceUsd = null
+  else take('priceUsd', c.num(dto.priceUsd, 'priceUsd', { ...opt, max: MAX_MONEY }))
   take('minStock', c.int(dto.minStock, 'minStock', opt))
   take('unit', c.str(dto.unit, 'unit', opt))
   take('unitsPerPack', c.int(dto.unitsPerPack, 'unitsPerPack', { ...opt, min: 1, max: MAX_UPP }))
@@ -191,6 +196,7 @@ export function createProduct(ctx, raw, opts) {
       type: f.type ?? '',
       priceC: toCents(f.price ?? 0),
       pieceC: pieceCentsIn(f.piecePrice),
+      priceUsdC: pieceCentsIn(f.priceUsd),
       minStock: f.minStock ?? 5,
       unit: f.unit,
       unitsPerPack: upp,
@@ -226,6 +232,7 @@ export function createProduct(ctx, raw, opts) {
           cost: f.cost ?? 0,
           price: f.price ?? 0,
           piecePrice: row.pieceC === null ? null : fromCents(row.pieceC),
+          priceUsd: row.priceUsdC === null ? null : fromCents(row.priceUsdC),
           minStock: row.minStock,
           unit: row.unit,
           unitsPerPack: upp,

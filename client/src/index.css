@@ -592,6 +592,16 @@ input::placeholder { color: var(--muted-2); }
 .kassa-itogo .total-row.big span:first-child { color: var(--gold); font-size: 12px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; }
 .kassa-itogo .total-row.big span:last-child { color: #fff; margin-left: auto; text-align: right; font-weight: 700; }
 
+/* ── Курс доллара в итогах чека (1.8.37) ── */
+/* Поле стоит под двумя итогами: кассир видит подставленный курс и может поправить */
+.kassa-kurs { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--sidebar-line); }
+.kassa-kurs label { color: var(--gold); font-size: 11.5px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; }
+.kassa-kurs .kk-input { width: 86px; padding: 6px 8px; font-size: 14px; font-variant-numeric: tabular-nums; }
+.kassa-kurs .kk-hint { font-size: 12.5px; color: var(--sidebar-muted); }
+.kassa-kurs .kk-hint.err { color: var(--gold); }
+/* Чем платят за долларовую часть: те же кнопки, но их три */
+.kassa-oplata .pay-methods-usd { grid-template-columns: repeat(3, 1fr); }
+
 .kassa-oplata { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
 .kassa-oplata .field { margin-bottom: 0; }
 .qty-ctrl { display: inline-flex; align-items: center; gap: 9px; }
@@ -2649,6 +2659,15 @@ html.has-foot .prh-side { max-height: calc(calc(var(--vh, 1vh) * 100) - 56px - v
 /* Длинная подпись вместо поля («считается по техкарте», 1.8.36) переносится:
    без этого она выходила из своей колонки и налезала на «Сумму строки» справа */
 .prh-av .prh-note-wrap { white-space: normal; line-height: 1.3; }
+/* ── Валюта строки прихода (1.8.37) ── */
+/* Переключатель стоит в самой форме товара, над ценами: две узкие кнопки и курс рядом */
+.prh-av .prh-ctl.prh-cur { gap: 10px; flex-wrap: wrap; }
+.prh-cur-btns { display: flex; gap: 6px; flex: none; }
+.prh-cur-btns .arr-pay-btn { padding: 7px 11px; font-size: 13px; gap: 6px; }
+.prh-av .prh-ctl.prh-cur > .prh-cur-rate { flex: none; }
+.prh-av .prh-ctl .prh-cur-rate input { width: 70px; }
+/* Цена строки в долларах — второй строкой под сомони, как своя цена штуки */
+.prh-c-usd { font-variant-numeric: tabular-nums; }
 .prh-av .prh-note b { color: var(--text); font-weight: 600; }
 .prh-av .prh-val { font-weight: 700; font-size: 14.5px; }
 .prh-av .prh-f-info { min-height: 32px; }

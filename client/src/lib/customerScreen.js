@@ -97,14 +97,18 @@ export function showCustomer(state) {
 
 // Корзина кассы → строки для экрана покупателя. line — как кассир видит строку чека:
 // название, «сколько × почём» (qtyPriceText из lib/ticket.js) и сумма строки
-export function cartScreen({ cart, total, discountTotal, shop, lang, t, money, sub, sum }) {
+// ── Чек из двух валют (1.8.37) ──
+// totalUsd/discountUsd — долларовая часть чека. Она не складывается с сомониевой:
+// покупатель видит две суммы рядом («120 сомони + $10»), как и кассир
+export function cartScreen({ cart, total, totalUsd = 0, discountTotal, discountUsd = 0, shop, lang, t, money, dollary = () => '', sub, sum }) {
+  const dve = (tjs, usd) => (usd > 0 ? (tjs > 0 ? `${money(tjs)} + ${dollary(usd)}` : dollary(usd)) : money(tjs))
   return {
     mode: 'cart',
     lang,
     shop,
     labels: customerLabels(t),
     items: cart.map((i) => ({ name: String(i.name || ''), sub: sub(i), sum: sum(i) })),
-    discount: discountTotal > 0 ? '−' + money(discountTotal) : '',
-    total: money(total),
+    discount: discountTotal > 0 || discountUsd > 0 ? '−' + dve(discountTotal, discountUsd) : '',
+    total: dve(total, totalUsd),
   }
 }

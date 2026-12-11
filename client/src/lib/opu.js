@@ -85,6 +85,13 @@ export function opuFinance({ sales = [], returns = [], writeOffs = [], expenses 
   }
   const supplierPaid = kop(paidZapisi + paidPriPrihode - vozvratDengami)
 
+  // ── Товары, проданные по доллару (1.8.37) ──
+  // Отчёт ведётся в сомони, и деньги за долларовый товар из него не теряются: в строки
+  // «Продажа» и «Себестоимость» они уже вошли по курсу СВОЕГО чека — это делает
+  // periodFinance (lib/finance.js), один раз для всех отчётов. А сколько из этого продано
+  // по доллару — видно отдельно, в долларах: prodazhaUsd и рядом с ней (решение владельца
+  // 12.12.2026)
+  //
   // Строки листа — в копейках: каждая следующая считается из уже округлённых, и на
   // бумаге вычитание сходится до дирама
   const prodazha = kop(fin.revenue)
@@ -99,6 +106,12 @@ export function opuFinance({ sales = [], returns = [], writeOffs = [], expenses 
     prodazha,
     sebestoimost,
     valovoy,
+    // Долларовая часть — отдельно и в долларах: сколько продано, во сколько обошлось
+    // и сколько на этом заработано. Рядом — та же продажа в сомони по курсам чеков
+    prodazhaUsd: kop(fin.revenueUsd),
+    sebestoimostUsd: kop(fin.costUsd),
+    valovoyUsd: kop(fin.revenueUsd - fin.costUsd),
+    prodazhaUsdTjs: kop(fin.revenueUsdTjs),
     supplierPaid,
     // Составляющие — модалка «из чего сложилось» показывает их по отдельности
     paidZapisi: kop(paidZapisi),

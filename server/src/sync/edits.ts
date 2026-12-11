@@ -255,6 +255,8 @@ async function productCreate(tx: Tx, p: ReturnType<typeof parseProductCreate>, c
     cost: D(p.cost).toDecimalPlaces(2),
     price: D(p.price).toDecimalPlaces(2),
     piecePrice: opensPack({ unit: p.unit, unitsPerPack: upp }) ? piecePriceIn(p.piecePrice) : null,
+    // Цена в долларах (1.8.37): больше нуля — товар долларовый, ноль и пусто — обычный
+    priceUsd: piecePriceIn(p.priceUsd),
     minStock: p.minStock,
     unit: p.unit,
     unitsPerPack: upp,
@@ -329,6 +331,7 @@ async function productUpdate(tx: Tx, p: ReturnType<typeof parseProductUpdate>, c
     if ('cost' in data) data.cost = D(data.cost).toDecimalPlaces(2)
     if ('price' in data) data.price = D(data.price).toDecimalPlaces(2)
     if ('piecePrice' in data) data.piecePrice = piecePriceIn(data.piecePrice)
+    if ('priceUsd' in data) data.priceUsd = piecePriceIn(data.priceUsd)
     // Своя цена — только у товара, упаковку которого вскрывают: убрали мешок — уходит и она
     const unitNow = 'unit' in data ? data.unit : product.unit
     const uppNow = 'unitsPerPack' in data ? data.unitsPerPack : product.unitsPerPack

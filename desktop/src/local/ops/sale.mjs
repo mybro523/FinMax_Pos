@@ -25,6 +25,16 @@ import { uppOf, wholeNonNeg } from '../units.mjs'
 // остаётся чистой механикой, которую проверки гоняют и без смены
 export const NO_SHIFT_SALE = 'Сначала откройте смену: без открытой смены продажа невозможна.'
 
+// ── Доллар в чеке (1.8.37) ──
+// Слово в слово как у сервера (server/src/sales/sales.service.ts): кассир видит один и
+// тот же отказ, пробивает он чек со связью или без неё
+export const NUZHEN_KURS = 'В чеке есть товар по доллару — укажите курс'
+export const DOLG_TOLKO_SOMONI = 'Долларовую часть в долг не берут — за неё надо заплатить'
+
+// Товар продаётся по доллару — если у карточки есть долларовая цена больше нуля.
+// Ноль — это «цены нет»: иначе товар ушёл бы с кассы за 0 долларов (так же считает сервер)
+export const vUsdTovar = (p) => p?.priceUsdC !== null && p?.priceUsdC !== undefined && p.priceUsdC > 0
+
 // ── Можно ли продавать этим чеком ── (общее для обычной и фискальной продажи)
 // Открытая смена обязательна; долг и скидка — отдельные права. Право «продавать» (pos.sell)
 // проверяет маршрут, а фискальный путь — сам (он идёт мимо маршрута).
@@ -50,6 +60,11 @@ export function planSale(ctx, raw) {
     discount: c.num(it?.discount, `items.${n}.discount`, { optional: true }),
   }))
   const payment = c.oneOf(dto.payment, 'payment', ['cash', 'card', 'debt', 'transfer'])
+  // ── Доллар в чеке (1.8.37) ──
+  // Курс, по которому идут долларовые товары, и чем за них заплатили. В долг долларовую
+  // часть не берут: долги ведутся в сомони
+  const rateRaw = c.num(dto.rate, 'rate', { optional: true })
+  const paymentUsd = c.oneOf(dto.paymentUsd, 'paymentUsd', ['cash', 'card', 'transfer'], { optional: true })
   const payViaRaw = c.str(dto.payVia, 'payVia', { optional: true })
   const customerId = c.str(dto.customerId, 'customerId', { optional: true })
   const clientId = c.str(dto.clientId, 'clientId', { optional: true })
@@ -117,6 +132,13 @@ export function planSale(ctx, raw) {
 
   let total = D(0)
   let cost = D(0)
+  // Долларовые строки — своим итогом, в долларах. Себестоимость у них в сомони (товар
+  // куплен за сомони), в доллары переводим по курсу чека — как считает сервер
+  let totalUsd = D(0)
+  let costUsd = D(0)
+  const rate = D(rateRaw || 0)
+  const estUsd = lines.some((l) => vUsdTovar(byId.get(l.productId)))
+  if (estUsd && !rate.gt(0)) throw bad(NUZHEN_KURS)
   // Фискальные строки: имя, упаковки, штуки и ЧИСТАЯ сумма строки в дирамах (брутто минус
   // скидка). Сумму чека map.mjs берёт из total и подгоняет под неё суммы строк до дирама.
   const fiscalLines = []
@@ -125,15 +147,25 @@ export function planSale(ctx, raw) {
     const upp = uppOf(p)
     const units = l.qty * upp + l.pieces
     const ownC = ownPieceC(p)
-    const gross = grossOf({ qty: l.qty, pieces: l.pieces, price: fromCents(p.priceC), piecePrice: ownC === null ? null : fromCents(ownC), unitsPerPack: upp, unit: p.unit })
+    // Товар по доллару (1.8.37): цена и скидка у него в долларах, своей цены штуки нет
+    const vUsd = vUsdTovar(p)
+    const gross = vUsd
+      ? grossOf({ qty: l.qty, pieces: l.pieces, price: fromCents(p.priceUsdC), piecePrice: null, unitsPerPack: upp, unit: p.unit })
+      : grossOf({ qty: l.qty, pieces: l.pieces, price: fromCents(p.priceC), piecePrice: ownC === null ? null : fromCents(ownC), unitsPerPack: upp, unit: p.unit })
     const discount = dmin(dmax(0, D(l.discount)), gross)
     const net = gross.minus(discount)
-    total = total.plus(net)
     // У составного товара (1.8.5) себестоимость — из состава, иначе из карточки
     const recipe = recipes.get(p.id)
     const unitCostD = recipe ? compUnitCost(recipe) : fromCentsD(p.costC).dividedBy(upp)
-    cost = cost.plus(unitCostD.times(units))
-    fiscalLines.push({ name: p.name, qty: l.qty, pieces: l.pieces, sumC: toCents(net) })
+    if (vUsd) {
+      totalUsd = totalUsd.plus(net)
+      costUsd = costUsd.plus(unitCostD.times(units).dividedBy(rate))
+    } else {
+      total = total.plus(net)
+      cost = cost.plus(unitCostD.times(units))
+    }
+    // Фискальный чек печатается в сомони: долларовая строка идёт в него по курсу чека
+    fiscalLines.push({ name: p.name, qty: l.qty, pieces: l.pieces, sumC: toCents(vUsd ? net.times(rate) : net) })
     return {
       id: newId(),
       saleId,
@@ -143,9 +175,11 @@ export function planSale(ctx, raw) {
       pieces: l.pieces,
       unitsPerPack: upp,
       unit: p.unit || '',
-      price: fromCents(p.priceC),
+      // Цена долларовой строки — в долларах, как и её скидка (1.8.37)
+      currency: vUsd ? 'usd' : '',
+      price: fromCents(vUsd ? p.priceUsdC : p.priceC),
       // Цена штуки, по которой продали, — снимком (пусто — своей не было)
-      piecePrice: ownC === null ? null : fromCents(ownC),
+      piecePrice: vUsd || ownC === null ? null : fromCents(ownC),
       // Себестоимость за упаковку снимком: у составного — из ингредиентов
       cost: recipe ? fromCents(toCents(unitCostD.times(upp))) : fromCents(p.costC),
       discount: fromCents(toCents(discount)),
@@ -153,6 +187,9 @@ export function planSale(ctx, raw) {
   })
 
   sumOk(total, cost)
+  sumOk(totalUsd, costUsd)
+  // Весь чек в долларах, а платят в долг — записывать в долг нечего: долги в сомони
+  if (payment === 'debt' && totalUsd.gt(0) && !total.gt(0)) throw bad(DOLG_TOLKO_SOMONI)
 
   // У составного товара своего остатка нет — списываются его ингредиенты (накопили нужды)
   const ingredientNeeds = new Map()
@@ -173,11 +210,15 @@ export function planSale(ctx, raw) {
     saleItems,
     total,
     cost,
+    totalUsd,
+    costUsd,
+    rate,
+    paymentUsd: paymentUsd || '',
     unitsById,
     recipes,
     ingredientNeeds,
     // Выжимка для фискального чека (local/fiskal/map.mjs, saleReceipt)
-    fiscal: { totalC: toCents(total), payment, lines: fiscalLines },
+    fiscal: { totalC: toCents(total.plus(totalUsd.times(rate))), payment, lines: fiscalLines },
   }
 }
 
@@ -221,6 +262,12 @@ export function commitSale(ctx, plan) {
       total: fromCents(toCents(plan.total)),
       cost: fromCents(toCents(plan.cost)),
       profit: fromCents(toCents(plan.total.minus(plan.cost))),
+      // Долларовая часть чека — своими суммами, в долларах (1.8.37)
+      totalUsd: fromCents(toCents(plan.totalUsd)),
+      costUsd: fromCents(toCents(plan.costUsd)),
+      profitUsd: fromCents(toCents(plan.totalUsd.minus(plan.costUsd))),
+      rate: plan.totalUsd.gt(0) ? Number(plan.rate) : null,
+      paymentUsd: plan.totalUsd.gt(0) ? plan.paymentUsd || 'cash' : null,
       payment: plan.payment,
       payVia: plan.payVia || null,
       customerId: plan.payment === 'debt' ? plan.customerId : null,

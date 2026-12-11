@@ -83,7 +83,7 @@ test('товар заводится без связи: карточка, ост�
   const op = lastOp(db)
   assert.equal(op.type, 'product.create')
   assert.deepEqual(op.payload.product, {
-    id: p.id, name: 'Анальгин', barcode: '4600000000031', category: 'Таблетки', type: '', cost: 20, price: 30, piecePrice: null, minStock: 2, unit: 'уп', unitsPerPack: 10,
+    id: p.id, name: 'Анальгин', barcode: '4600000000031', category: 'Таблетки', type: '', cost: 20, price: 30, piecePrice: null, priceUsd: null, minStock: 2, unit: 'уп', unitsPerPack: 10,
     dosage: '', analogIds: [], image: '', forSale: true, recipeMode: 'sale', recipe: [], stock: 3, looseUnits: 4, expiryDate: day('2027-05-31'), createdAt: new Date(NOW).toISOString(),
   })
   // Штрихкод занят — отказ тем же текстом, что у сервера

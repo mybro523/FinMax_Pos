@@ -16,6 +16,11 @@ import { prodazhiPoTovaram, vseProdazhi, spisokChekov, chekPodhodit, chekVida, V
 import { periodFinance } from '../lib/finance'
 import { poiskZapros, tovarPodhodit, shtrihkodyPoId } from '../lib/poisk'
 import { otmenennyeCheki } from '../lib/otmena'
+// ── Доллар в цене товара (1.8.37) ──
+// Долларовые продажи в отчёте видны отдельно: в строках «по товарам» выручка остаётся в
+// сомони (долларовая входит в неё по курсу своего чека), а под ней — сколько из этого
+// продано по доллару. В «Чеках» и «Всех продажах» суммы стоят в своей валюте
+import { dollary, summaCheka } from '../lib/valyuta'
 import { ChekOkno } from '../components/Cheki'
 
 // ── Отчёт продажи ──
@@ -131,14 +136,22 @@ export default function SalesReport() {
   const cashiers = useMemo(() => [...new Set(cheki.rows.map((r) => r.cashier).filter(Boolean))].sort(), [cheki.rows])
 
   const sum = (rows, k) => Math.round(rows.reduce((s, r) => s + (Number(r[k]) || 0), 0) * 100) / 100
-  const tovItogo = { revenue: sum(tovRows, 'revenue'), cost: sum(tovRows, 'cost'), profit: sum(tovRows, 'profit') }
-  const vseItogo = { sum: sum(vseRows, 'sum'), discount: sum(vseRows, 'discount') }
+  const tovItogo = { revenue: sum(tovRows, 'revenue'), revenueUsd: sum(tovRows, 'revenueUsd'), cost: sum(tovRows, 'cost'), profit: sum(tovRows, 'profit') }
+  // Долларовые строки — своим итогом: сложить их с сомониевыми нельзя, это другие деньги
+  const vseItogo = {
+    sum: sum(vseRows.filter((r) => r.currency !== 'usd'), 'sum'),
+    discount: sum(vseRows.filter((r) => r.currency !== 'usd'), 'discount'),
+    sumUsd: sum(vseRows.filter((r) => r.currency === 'usd'), 'sum'),
+    discountUsd: sum(vseRows.filter((r) => r.currency === 'usd'), 'discount'),
+  }
   // Итог чеков — без отменённых: продажи не было
   const chekiZhivye = chekRows.filter((r) => !r.otmena)
-  const chekItogo = { cheki: chekiZhivye.length, sum: sum(chekiZhivye, 'total') }
+  const chekItogo = { cheki: chekiZhivye.length, sum: sum(chekiZhivye, 'total'), totalUsd: sum(chekiZhivye, 'totalUsd') }
   // Отобраны только отменённые — итог по ним самим: «Чеков: 0» ничего бы не сказал
   const tolkoOtmena = vid === 'otmena'
-  const otmenaItogo = { cheki: chekRows.length, sum: sum(chekRows, 'total') }
+  const otmenaItogo = { cheki: chekRows.length, sum: sum(chekRows, 'total'), totalUsd: sum(chekRows, 'totalUsd') }
+  // Итог чеков показываем так же, как сумму одного чека: сомони и доллары рядом
+  const chekItogoSumma = () => summaCheka(tolkoOtmena ? otmenaItogo : chekItogo, money)
   const vozvratItogo = sum(chekRows.filter((r) => !r.otmena), 'vozvrat')
   const vidLabel = VIDY_CHEKOV.find((v) => v.key === vid)?.label || ''
   const chekItogText = tolkoOtmena
@@ -170,14 +183,19 @@ export default function SalesReport() {
             { header: t('Клиент'), key: 'customer', width: 18 },
             { header: t('Позиций'), key: 'positions', width: 9, num: true },
             { header: t('Сумма'), key: 'total', width: 13, money: true },
+            // Долларовая часть чеков — своим столбцом, и только когда она была (1.8.37)
+            ...(chekItogo.totalUsd > 0 || otmenaItogo.totalUsd > 0 ? [{ header: t('Сумма, $'), key: 'totalUsd', width: 13, money: true }] : []),
             { header: t('Отметка'), key: 'mark', width: 20 },
           ],
           rows: chekRows.map((r) => ({
             chek: chekNomer(r.date), date: fmtDateTime(r.date), cashier: r.cashier || '—',
             pay: payLabel(r.payment, t) + (r.payVia ? ` · ${r.payVia}` : ''), customer: r.customer || '',
-            positions: r.positions, total: r.total, mark: chekMark(r),
+            positions: r.positions, total: r.total, totalUsd: r.totalUsd || '', mark: chekMark(r),
           })),
-          itogi: { chek: t('Итого'), positions: '', total: tolkoOtmena ? otmenaItogo.sum : chekItogo.sum, mark: chekItogText },
+          itogi: {
+            chek: t('Итого'), positions: '', total: tolkoOtmena ? otmenaItogo.sum : chekItogo.sum,
+            totalUsd: (tolkoOtmena ? otmenaItogo.totalUsd : chekItogo.totalUsd) || '', mark: chekItogText,
+          },
         }
       : tab === 'products'
       ? {
@@ -188,12 +206,14 @@ export default function SalesReport() {
             { header: t('Категория'), key: 'category', width: 18 },
             { header: t('Продано'), key: 'qty', width: 16 },
             { header: t('Выручка'), key: 'revenue', width: 14, money: true },
+            // Сколько из выручки продано по доллару (1.8.37): сама выручка остаётся в сомони
+            ...(tovItogo.revenueUsd > 0 ? [{ header: t('Из них по доллару, $'), key: 'revenueUsd', width: 16, money: true }] : []),
             { header: t('Себестоимость'), key: 'cost', width: 14, money: true },
             { header: t('Прибыль'), key: 'profit', width: 14, money: true },
             { header: t('Маржа, %'), key: 'margin', width: 10, num: true },
           ],
-          rows: tovRows.map((r) => ({ name: r.name, category: r.category ? t(r.category) : '—', qty: r.qty, revenue: r.revenue, cost: r.cost, profit: r.profit, margin: r.margin })),
-          itogi: { name: t('Итого'), revenue: tovItogo.revenue, cost: tovItogo.cost, profit: tovItogo.profit },
+          rows: tovRows.map((r) => ({ name: r.name, category: r.category ? t(r.category) : '—', qty: r.qty, revenue: r.revenue, revenueUsd: r.revenueUsd || '', cost: r.cost, profit: r.profit, margin: r.margin })),
+          itogi: { name: t('Итого'), revenue: tovItogo.revenue, revenueUsd: tovItogo.revenueUsd || '', cost: tovItogo.cost, profit: tovItogo.profit },
         }
       : {
           fayl: t('Все продажи'),
@@ -205,15 +225,20 @@ export default function SalesReport() {
             { header: t('Товар'), key: 'name', width: 36 },
             { header: t('Кол-во'), key: 'qty', width: 14 },
             { header: t('Цена'), key: 'price', width: 12, money: true },
+            ...(vseItogo.sumUsd > 0 ? [{ header: t('Цена, $'), key: 'priceUsd', width: 12, money: true }] : []),
             { header: t('Скидка'), key: 'discount', width: 11, money: true },
             { header: t('Сумма'), key: 'sum', width: 13, money: true },
+            // Долларовая строка — своими столбцами: её цена и сумма в долларах (1.8.37)
+            ...(vseItogo.sumUsd > 0 ? [{ header: t('Сумма, $'), key: 'sumUsd', width: 13, money: true }] : []),
             { header: t('Оплата'), key: 'pay', width: 14 },
           ],
           rows: vseRows.map((r) => ({
             date: fmtDateTime(r.date), chek: chekNomer(r.date), cashier: r.cashier || '—', name: r.name, qty: r.qty,
-            price: r.price, discount: r.discount, sum: r.sum, pay: payLabel(r.payment, t) + (r.payVia ? ` · ${r.payVia}` : ''),
+            price: r.currency === 'usd' ? '' : r.price, priceUsd: r.currency === 'usd' ? r.price : '',
+            discount: r.currency === 'usd' ? '' : r.discount, sum: r.currency === 'usd' ? '' : r.sum,
+            sumUsd: r.currency === 'usd' ? r.sum : '', pay: payLabel(r.payment, t) + (r.payVia ? ` · ${r.payVia}` : ''),
           })),
-          itogi: { date: t('Итого'), discount: vseItogo.discount, sum: vseItogo.sum },
+          itogi: { date: t('Итого'), discount: vseItogo.discount, sum: vseItogo.sum, sumUsd: vseItogo.sumUsd || '' },
         }
   const exportExcel = () =>
     skachatXlsx({ fayl: ex.fayl, zagolovok: `${getUser()?.pharmacy?.name || ''} — ${ex.title}`, podzag: podzagDoc, cols: ex.cols, rows: ex.rows, itogi: ex.itogi })
@@ -246,6 +271,15 @@ export default function SalesReport() {
           <span>{t('Выручка с учётом возвратов')}: <b>{money(fin.revenue)}</b></span>
           <span>{t('Прибыль с учётом возвратов')}: <b style={{ color: fin.profit < 0 ? 'var(--danger)' : 'var(--green)' }}>{money(fin.profit)}</b></span>
           <span className="tag-cat">{t('как в Панели управления')}</span>
+        </div>
+      )}
+      {/* Долларовые продажи (1.8.37): карточки выше — в сомони, долларовые вошли в них по
+          курсу своего чека. Эта строка показывает, сколько из них продано по доллару */}
+      {fin.hasUsd && (
+        <div className="note info" data-testid="sr-usd" style={{ margin: '0 0 12px', display: 'flex', flexWrap: 'wrap', gap: '4px 18px', alignItems: 'baseline' }}>
+          <span>{t('В том числе продано по доллару')}: <b>{dollary(fin.revenueUsd)}</b></span>
+          <span>{t('в сомони по курсам чеков')}: <b>{money(fin.revenueUsdTjs)}</b></span>
+          <span className="tag-cat">{t('долларовая часть уже в выручке выше')}</span>
         </div>
       )}
       {tab === 'products' && fin.refunds > 0 && (
@@ -314,7 +348,7 @@ export default function SalesReport() {
                     <td data-label={t('Клиент')}>{r.customer || '—'}</td>
                     <td className="num" data-label={t('Позиций')}>{r.positions}</td>
                     <td className="num" data-label={t('Сумма')}>
-                      <b style={r.otmena ? { textDecoration: 'line-through', color: 'var(--muted)' } : undefined}>{money(r.total)}</b>
+                      <b style={r.otmena ? { textDecoration: 'line-through', color: 'var(--muted)' } : undefined}>{summaCheka(r, money)}</b>
                     </td>
                   </tr>
                 ))}
@@ -325,7 +359,7 @@ export default function SalesReport() {
                   <tr className="zak-total">
                     <td colSpan="5">{t('Итого')} · {chekItogText}</td>
                     <td></td>
-                    <td className="num" data-label={t('Сумма')}>{money(tolkoOtmena ? otmenaItogo.sum : chekItogo.sum)}</td>
+                    <td className="num" data-label={t('Сумма')} data-testid="sr-cheki-itogo">{chekItogoSumma()}</td>
                   </tr>
                 </tfoot>
               )}
@@ -343,7 +377,12 @@ export default function SalesReport() {
                   <tr key={r.key}>
                     <td className="cell-main"><b>{r.name}</b>{r.category ? <div className="tag-cat">{t(r.category)}</div> : null}</td>
                     <td className="num" data-label={t('Продано')}>{r.qty}</td>
-                    <td className="num" data-label={t('Выручка')}><b>{money(r.revenue)}</b></td>
+                    {/* Выручка — в сомони: долларовая вошла в неё по курсу своего чека. Под
+                        ней мелко — сколько из этого продано по доллару (1.8.37) */}
+                    <td className="num" data-label={t('Выручка')}>
+                      <b>{money(r.revenue)}</b>
+                      {r.revenueUsd > 0 && <div className="tag-cat" data-testid="sr-tov-usd">{t('по доллару')}: {dollary(r.revenueUsd)}</div>}
+                    </td>
                     <td className="num" data-label={t('Себестоимость')}>{money(r.cost)}</td>
                     <td className="num" data-label={t('Прибыль')} style={{ color: r.profit < 0 ? 'var(--danger)' : 'var(--green)' }}>{money(r.profit)}</td>
                     <td className="num" data-label={t('Маржа')}>{String(r.margin).replace('.', ',')}%</td>
@@ -355,7 +394,10 @@ export default function SalesReport() {
                 <tfoot>
                   <tr className="zak-total">
                     <td colSpan="2">{t('Итого')}</td>
-                    <td className="num" data-label={t('Выручка')}>{money(tovItogo.revenue)}</td>
+                    <td className="num" data-label={t('Выручка')}>
+                      {money(tovItogo.revenue)}
+                      {tovItogo.revenueUsd > 0 && <div className="tag-cat">{t('по доллару')}: {dollary(tovItogo.revenueUsd)}</div>}
+                    </td>
                     <td className="num" data-label={t('Себестоимость')}>{money(tovItogo.cost)}</td>
                     <td className="num" data-label={t('Прибыль')}>{money(tovItogo.profit)}</td>
                     <td></td>
@@ -379,9 +421,11 @@ export default function SalesReport() {
                     <td data-label={t('Кассир')}>{r.cashier || '—'}</td>
                     <td className="cell-main"><b>{r.name}</b></td>
                     <td className="num" data-label={t('Кол-во')}>{r.qty}</td>
-                    <td className="num" data-label={t('Цена')}>{money(r.price)}</td>
-                    <td className="num" data-label={t('Скидка')}>{r.discount > 0 ? '−' + money(r.discount) : '—'}</td>
-                    <td className="num" data-label={t('Сумма')}><b>{money(r.sum)}</b></td>
+                    {/* Долларовая строка (1.8.37) — в долларах: это другие деньги, и
+                        складывать их с сомониевыми нельзя */}
+                    <td className="num" data-label={t('Цена')}>{r.currency === 'usd' ? dollary(r.price) : money(r.price)}</td>
+                    <td className="num" data-label={t('Скидка')}>{r.discount > 0 ? '−' + (r.currency === 'usd' ? dollary(r.discount) : money(r.discount)) : '—'}</td>
+                    <td className="num" data-label={t('Сумма')}><b>{r.currency === 'usd' ? dollary(r.sum) : money(r.sum)}</b></td>
                     <td data-label={t('Оплата')}><span>{payLabel(r.payment, t)}{r.payVia ? <span className="tag-cat"> · {r.payVia}</span> : null}</span></td>
                   </tr>
                 ))}
@@ -391,8 +435,14 @@ export default function SalesReport() {
                 <tfoot>
                   <tr className="zak-total">
                     <td colSpan="6">{t('Итого')}</td>
-                    <td className="num" data-label={t('Скидка')}>{vseItogo.discount > 0 ? '−' + money(vseItogo.discount) : '—'}</td>
-                    <td className="num" data-label={t('Сумма')}>{money(vseItogo.sum)}</td>
+                    <td className="num" data-label={t('Скидка')}>
+                      {vseItogo.discount > 0 ? '−' + money(vseItogo.discount) : '—'}
+                      {vseItogo.discountUsd > 0 && <div className="tag-cat">−{dollary(vseItogo.discountUsd)}</div>}
+                    </td>
+                    <td className="num" data-label={t('Сумма')} data-testid="sr-vse-itogo">
+                      {money(vseItogo.sum)}
+                      {vseItogo.sumUsd > 0 && <div className="tag-cat">{dollary(vseItogo.sumUsd)}</div>}
+                    </td>
                     <td></td>
                   </tr>
                 </tfoot>

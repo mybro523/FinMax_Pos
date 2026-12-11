@@ -79,7 +79,8 @@ test('отчёт «Чеки»: чек — строка, новые сверху;
   assert.equal(c3.vozvrat, 20)
   assert.equal(c3.otmena, null)
   // Итог — без отменённого чека
-  assert.deepEqual(r.itogo, { cheki: 2, sum: 405, otmeneno: 1 })
+  // sumUsd (1.8.37) — долларовая часть чеков: в этих чеках её нет
+  assert.deepEqual(r.itogo, { cheki: 2, sum: 405, sumUsd: 0, otmeneno: 1 })
 })
 
 test('поиск чека: по номеру (с чёрточкой и без), товару, штрихкоду, клиенту и кассиру', () => {

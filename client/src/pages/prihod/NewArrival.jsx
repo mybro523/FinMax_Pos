@@ -29,9 +29,9 @@ import { productByCode, retyped } from '../../lib/pick'
 import {
   lineFromProduct, lineCost, lineTotal, lineRetail, lineUnits, summary, qtyText, packText, lineProblem, toItem,
   piecePrice, ownPiece, pieceChanged, discCost, n2, pct, num, packFromField, packField, withPack, packChanged, packAsk, kop,
-  rateNum, tjsToUsd,
+  rateNum, tjsToUsd, usdPriceChanged,
 } from '../../lib/prihod'
-import { usePrihod, setPrihod, setForm, setPay, resetDraft, blankForm, setCur, setRate, setUsdPrice } from './store'
+import { usePrihod, setPrihod, setForm, setPay, resetDraft, blankForm, setCur, setRate, setUsdPrice, setUsdRetail } from './store'
 import { SupplierPick } from './SupplierPick'
 import ProductPick, { kPolyuShtrihkoda } from './ProductPick'
 
@@ -51,6 +51,9 @@ import ProductPick, { kPolyuShtrihkoda } from './ProductPick'
 
 // В поле количества или цены мог «выстрелить» сканер: для них таких чисел не бывает
 const looksLikeScan = (v) => String(v ?? '').replace(/\D/g, '').length >= 8
+
+// Валюта строки прихода (1.8.37): сомони или доллар — переключателем в форме товара
+const VALYUTY = [['tjs', 'Сомони', LuBanknote], ['usd', 'Доллар', LuDollarSign]]
 
 // raw — вкладка «Приход сырья» (1.8.30): тот же экран, но ищется и заводится только сырьё.
 // products — список для поиска (товары ИЛИ сырьё), vse — весь список: по нему проверяются
@@ -72,15 +75,23 @@ export default function NewArrival({ products, suppliers, onSaved, raw = false, 
   const sup = suppliers.find((s) => s.id === st.supplierId) || null
   const s = useMemo(() => summary(lines), [lines])
 
-  // ── Валюта накладной (1.8.26) ──
-  // Накладную поставщика можно вбивать в долларах: в базу всё равно уходят сомони по
-  // курсу. Поэтому у строки рядом с ценой в сомони лежит и введённое в валюте — поправят
-  // курс, и цены пересчитаются все разом, а не останутся по старому
+  // ── Валюта строки (1.8.37) ──
+  // Переключатель валюты стоит в самой форме «Добавить товар»: валюта у КАЖДОЙ строки своя
+  // (решение владельца 12.12.2026). Телефон вводят по доллару, воду — по сомони, обе в одной
+  // накладной. В базу цена поставщика всё равно уходит в сомони по курсу, а цена продажи,
+  // вписанная в долларах, делает товар долларовым — касса продаёт его по доллару (lib/valyuta).
+  // Поэтому у строки рядом с ценами в сомони лежит и введённое в валюте: поправят курс — и
+  // пересчитаются все строки разом, а не останутся по старому.
   // Валюта — отдельный модуль (1.8.28), выключенный по умолчанию: включён не у всех.
   // Выключен — приход как раньше, цены только в сомони (даже если в черновике остался доллар)
   const valyutaOn = useModul('valyuta')
-  const vUsd = valyutaOn && st.cur === 'usd'
+  const vUsd = valyutaOn && form.cur === 'usd'
   const kurs = rateNum(st.rate)
+
+  // ── Чистая форма под следующий товар ──
+  // Скидка «на все товары» и выбранная валюта (1.8.37) остаются: накладную чаще вводят
+  // целиком в одной валюте, и переключать её на каждой строке незачем
+  const freshForm = (x) => ({ ...blankForm(), cur: x.cur, disc: x.discAll ? x.form.disc : '' })
 
   const scanRef = useRef(null)
   const nameRef = useRef(null)
@@ -149,13 +160,15 @@ export default function NewArrival({ products, suppliers, onSaved, raw = false, 
   // проведении прихода карточка получит её (lib/prihod, toItem → packChanged)
   const packedLine = baseLine && !nov && form.pack !== null && form.pack !== undefined ? withPack(baseLine, packFromField(form.pack, baseLine.ves)) : baseLine
   const draft = packedLine
-    ? { ...packedLine, qty: form.qty, pieces: form.pieces, base: form.base, usd: form.usd, disc: form.disc, price: form.price, piece: form.piece, expiryDate: form.expiryDate, packScale: form.packScale }
+    ? { ...packedLine, qty: form.qty, pieces: form.pieces, base: form.base, usd: form.usd, disc: form.disc, price: form.price, piece: form.piece, expiryDate: form.expiryDate, packScale: form.packScale, cur: form.cur, priceUsd: form.priceUsd }
     : null
 
   function editLine(l) {
     setPrihod({
       sub: 'add',
-      form: { ...blankForm(), productId: l.productId, code: l.barcode || '', q: l.name, qty: l.qty, pieces: l.pieces, base: l.base, usd: l.usd ?? '', disc: l.disc, price: l.price, price0: l.price0, piece: l.piece ?? '', piece0: l.piece0 ?? null, mk: null, expiryDate: l.expiryDate, editKey: l.key, pack: packField(uppOf(l), l.ves), qtyTouched: true, packScale: l.packScale ?? null },
+      // Валюта строки (1.8.37) возвращается вместе с ней: открыли долларовую строку — в
+      // форме снова доллар и те же цены в валюте
+      form: { ...blankForm(), productId: l.productId, code: l.barcode || '', q: l.name, qty: l.qty, pieces: l.pieces, base: l.base, usd: l.usd ?? '', disc: l.disc, price: l.price, price0: l.price0, piece: l.piece ?? '', piece0: l.piece0 ?? null, mk: null, expiryDate: l.expiryDate, editKey: l.key, pack: packField(uppOf(l), l.ves), qtyTouched: true, packScale: l.packScale ?? null, cur: l.cur || 'tjs', priceUsd: l.priceUsd ?? '', priceUsd0: l.priceUsd0 ?? null },
     })
     setFocusQty((n) => n + 1)
   }
@@ -171,9 +184,17 @@ export default function NewArrival({ products, suppliers, onSaved, raw = false, 
     }
     const disc = st.discAll ? form.disc : ''
     const l = lineFromProduct(p, { disc })
+    // ── Товар уже продаётся по доллару (1.8.37) ──
+    // Строка встаёт долларовой сама, с его долларовой ценой: иначе приход молча перевёл бы
+    // товар на сомони. Остальные товары — в той валюте, которую выбрали в форме
+    const cur = valyutaOn && l.priceUsd0 !== null ? 'usd' : form.cur
+    const vU = valyutaOn && cur === 'usd'
     // Накладная в долларах: прежнюю закупочную (она в сомони) показываем в валюте по курсу
-    const usd = vUsd && kurs > 0 ? String(tjsToUsd(l.base, st.rate)) : ''
-    setForm({ productId: p.id, code: p.barcode || '', q: p.name, qty: l.qty, pieces: '', base: l.base, usd, disc, price: l.price, price0: l.price0, piece: l.piece, piece0: l.piece0, mk: null, expiryDate: '', editKey: '', nov: false, pack: null, qtyTouched: false, packScale: null, recipe: [], recipeMode: 'sale' })
+    const usd = vU && kurs > 0 ? String(tjsToUsd(l.base, st.rate)) : ''
+    // Цена продажи в долларах: у долларового товара — его собственная, у остальных —
+    // прежняя сомониевая по курсу (её тут же и поправят)
+    const priceUsd = !vU ? '' : l.priceUsd0 !== null ? String(l.priceUsd0) : kurs > 0 ? String(tjsToUsd(l.price, st.rate)) : ''
+    setForm({ productId: p.id, code: p.barcode || '', q: p.name, qty: l.qty, pieces: '', base: l.base, usd, disc, price: l.price, price0: l.price0, piece: l.piece, piece0: l.piece0, mk: null, expiryDate: '', editKey: '', nov: false, pack: null, qtyTouched: false, packScale: null, recipe: [], recipeMode: 'sale', cur, priceUsd, priceUsd0: l.priceUsd0 })
     beepOk()
     setFocusQty((n) => n + 1)
   }
@@ -210,7 +231,7 @@ export default function NewArrival({ products, suppliers, onSaved, raw = false, 
   }
 
   function clearForm() {
-    setPrihod((x) => ({ form: { ...blankForm(), disc: x.discAll ? x.form.disc : '' } }))
+    setPrihod((x) => ({ form: freshForm(x) }))
     focusScan()
   }
 
@@ -329,7 +350,11 @@ export default function NewArrival({ products, suppliers, onSaved, raw = false, 
   const novUppEditable = nov && novUnit !== 'шт'
   function setMarkup(v) {
     const p = priceFromMarkup(cost, v)
-    setForm({ mk: v, ...(p !== null ? { price: String(p) } : {}) })
+    // Наценку вписали у долларовой строки (1.8.37): считается она от сомони (закупка и
+    // цена пересчитаны по одному курсу — процент тот же), но в карточку товара уходит
+    // цена в долларах, поэтому пересчитываем и её
+    const usd = vUsd && p !== null ? { priceUsd: kurs > 0 ? String(tjsToUsd(p, st.rate)) : '' } : {}
+    setForm({ mk: v, ...(p !== null ? { price: String(p), ...usd } : {}) })
   }
 
   // ── В таблицу ──
@@ -347,7 +372,7 @@ export default function NewArrival({ products, suppliers, onSaved, raw = false, 
     const l = { ...draftLine, mk: null }
     setPrihod((x) => ({
       lines: x.form.editKey ? x.lines.map((y) => (y.key === x.form.editKey ? l : y)) : [...x.lines, l],
-      form: { ...blankForm(), disc: x.discAll ? x.form.disc : '' },
+      form: freshForm(x),
       flash: l.key,
     }))
     if (!editing) beepOk()
@@ -364,7 +389,7 @@ export default function NewArrival({ products, suppliers, onSaved, raw = false, 
     setPrihod((x) => ({
       lines: x.lines.filter((l) => l.key !== key),
       checked: x.checked.filter((k) => k !== key),
-      ...(x.form.editKey === key ? { form: blankForm() } : {}),
+      ...(x.form.editKey === key ? { form: freshForm(x) } : {}),
     }))
   }
 
@@ -411,6 +436,9 @@ export default function NewArrival({ products, suppliers, onSaved, raw = false, 
       vesUp: isVesovoy({ unit: novUnit }) ? packField(novUpp, true) : '',
       cost: String(lineCost(draft)),
       price: String(form.price ?? ''),
+      // Цена продажи в долларах (1.8.37): строка в долларах — товар сразу долларовый.
+      // Сомониевая цена рядом остаётся снимком по нынешнему курсу (её считает reUsd)
+      priceUsd: vUsd ? String(form.priceUsd ?? '') : '',
       piecePrice: String(form.piece ?? ''),
       expiryDate: form.expiryDate || '',
       // Мин. остаток из полной карточки (1.8.17); не задали — прежние 5 по умолчанию
@@ -433,7 +461,7 @@ export default function NewArrival({ products, suppliers, onSaved, raw = false, 
       if (composite && !svoyNov) {
         // Собираемый в чеке товар строкой в приход не ставим: своего остатка
         // у него нет вовсе — сырьё списывается в момент продажи
-        setPrihod((x) => ({ form: { ...blankForm(), disc: x.discAll ? x.form.disc : '' } }))
+        setPrihod((x) => ({ form: freshForm(x) }))
         beepOk()
         toast(`«${created.name}» ${tr('заведён как составной — остаток не ведётся, списывается сырьё')}`)
         return focusScan()
@@ -448,7 +476,7 @@ export default function NewArrival({ products, suppliers, onSaved, raw = false, 
         price: form.price,
         expiryDate: form.expiryDate,
       }
-      setPrihod((x) => ({ lines: [...x.lines, l], flash: l.key, form: { ...blankForm(), disc: x.discAll ? x.form.disc : '' } }))
+      setPrihod((x) => ({ lines: [...x.lines, l], flash: l.key, form: freshForm(x) }))
       beepOk()
       toast(
         `«${created.name}» ${
@@ -536,13 +564,19 @@ export default function NewArrival({ products, suppliers, onSaved, raw = false, 
                     <td className={'muted' + (packChanged(l) ? ' prh-changed' : '') + prostayaUpak} data-label={t('В упаковке')}>{packText(l, t)}</td>
                     {srokOn && <td className={'muted' + (l.expiryDate ? '' : ' cell-hide')} data-label={t('Срок годности')}>{l.expiryDate ? l.expiryDate.split('-').reverse().join('.') : '—'}</td>}
                     <td className="num" data-label={t('Кол-во')}><b>{qtyText(l, t)}</b></td>
-                    <td className="num" data-label={t('Цена')}>{n2(num(l.base))}</td>
+                    {/* Строку вводили по доллару (1.8.37): под сомони — то, что вписали в валюте */}
+                    <td className="num" data-label={t('Цена')}>
+                      {n2(num(l.base))}
+                      {l.cur === 'usd' && <div className="tag-cat prh-c-usd" data-testid="prh-row-usd">${n2(num(l.usd))}</div>}
+                    </td>
                     <td className={'num' + bezSkidki} data-label={t('Скидка')}>{num(l.disc) > 0 ? pct(l.disc) : '—'}</td>
                     <td className={'num' + bezSkidki} data-label={t('Цена со скидкой')}>{n2(lineCost(l))}</td>
                     <td className={'num' + (num(l.price) !== l.price0 ? ' prh-changed' : '')} data-label={t('Розн. цена')} title={num(l.price) !== l.price0 ? `${t('Было')}: ${money(l.price0)}` : undefined}>
                       {n2(num(l.price))}
-                      {/* Своя цена за 1 шт (1.5.11) — второй строкой */}
-                      {ownPiece(l) !== null && <div className={'tag-cat' + (pieceChanged(l) ? ' prh-changed' : '')}>{n2(ownPiece(l))}/{t(l.ves ? l.unit : 'шт')}</div>}
+                      {/* Цена продажи в долларах (1.8.37): товар будет продаваться по доллару */}
+                      {l.cur === 'usd' && <div className="tag-cat prh-c-usd" data-testid="prh-row-price-usd">${n2(num(l.priceUsd))}</div>}
+                      {/* Своя цена за 1 шт (1.5.11) — второй строкой; у долларового её не бывает */}
+                      {l.cur !== 'usd' && ownPiece(l) !== null && <div className={'tag-cat' + (pieceChanged(l) ? ' prh-changed' : '')}>{n2(ownPiece(l))}/{t(l.ves ? l.unit : 'шт')}</div>}
                     </td>
                     <td className="num" data-label={t('Итого')}><b>{n2(lineTotal(l))}</b></td>
                     <td className="num" data-label={t('Сумма в рознице')}>{n2(lineRetail(l))}</td>
@@ -637,8 +671,8 @@ export default function NewArrival({ products, suppliers, onSaved, raw = false, 
                   // Товар выбран и поменяли одно поле — другое относится к прежнему товару:
                   // форма начинается заново, с набранным. Товар не выбран — оба поля вписаны
                   // руками (новый товар: код и название) и друг друга не трогают
-                  onCode={(v) => setPrihod((x) => ({ form: retyped(x.form, chosen, 'code', v, { ...blankForm(), disc: x.discAll ? x.form.disc : '' }) }))}
-                  onName={(v) => setPrihod((x) => ({ form: retyped(x.form, chosen, 'q', v, { ...blankForm(), disc: x.discAll ? x.form.disc : '' }) }))}
+                  onCode={(v) => setPrihod((x) => ({ form: retyped(x.form, chosen, 'code', v, freshForm(x)) }))}
+                  onName={(v) => setPrihod((x) => ({ form: retyped(x.form, chosen, 'q', v, freshForm(x)) }))}
                   readOnly={!!editing}
                   nov={nov}
                   nameRef={nameRef}
@@ -688,6 +722,39 @@ export default function NewArrival({ products, suppliers, onSaved, raw = false, 
                     )}
                   </div>
                 </div>
+                {/* ── Валюта строки (1.8.37) ── */}
+                {/* Переключатель стоит здесь, в форме товара, а не у кнопки «Оприходовать»:
+                    валюта своя у каждой строки (решение владельца 12.12.2026). Доллар — цену
+                    поставщика и цену продажи вписывают в долларах, рядом курс: в базу идут
+                    сомони по нему, а товар с долларовой ценой продажи и на кассе продаётся
+                    по доллару. Курс один на всю накладную — поправили, пересчитались все строки */}
+                {valyutaOn && (
+                <div className="prh-f" data-testid="prh-currency">
+                  <label>{t('Валюта')}</label>
+                  <div className="prh-ctl prh-cur">
+                    <div className="prh-cur-btns">
+                      {VALYUTY.map(([key, label, Icon]) => (
+                        <button
+                          key={key}
+                          type="button"
+                          className={'arr-pay-btn' + (form.cur === key ? ' active' : '')}
+                          onClick={() => setCur(key)}
+                          data-testid={`cur-${key}`}
+                        >
+                          <Icon size={15} />
+                          <span>{t(label)}</span>
+                        </button>
+                      ))}
+                    </div>
+                    {vUsd && (
+                      <label className="prh-unit prh-cur-rate">
+                        <NumberInput value={st.rate} placeholder="9.20" onChange={(e) => setRate(e.target.value)} aria-label={t('Курс доллара')} data-testid="cur-rate" />
+                        <span>{t('курс')}</span>
+                      </label>
+                    )}
+                  </div>
+                </div>
+                )}
                 {/* Свой товар (1.8.36): цену поставщика не спрашиваем — его себестоимость
                     считается по тем партиям сырья, которые реально снимет приход */}
                 {cenaPoSyriu ? (
@@ -846,11 +913,26 @@ export default function NewArrival({ products, suppliers, onSaved, raw = false, 
                   </div>
                 </div>
                 <div className="prh-f" data-tour="af.markup">
-                  <label className={draft && String(form.price).trim() === '' ? 'req' : ''}>
-                    {t('Розничная цена')}
+                  <label className={draft && String(vUsd ? form.priceUsd : form.price).trim() === '' ? 'req' : ''}>
+                    {vUsd ? `${t('Розничная цена')}, $` : t('Розничная цена')}
                     {mkShown !== '' && <em className="prh-mk-tag">{mkShown}%</em>}
                   </label>
                   <div className="prh-ctl prh-price">
+                    {/* Цену продажи вписали в долларах (1.8.37): товар становится долларовым —
+                        касса продаёт его по доллару. Рядом в сомони — по курсу: по ним печатают
+                        ценник и считают стоимость остатка. Вписали в сомони — товар обычный */}
+                    {vUsd ? (
+                      <NumberInput
+                        className={'prh-num' + (draft && !nov && usdPriceChanged(draft) ? ' changed' : '')}
+                        value={form.priceUsd}
+                        onChange={(e) => setUsdRetail(e.target.value)}
+                        onKeyDown={onEnter}
+                        disabled={!draft}
+                        aria-label={`${t('Розничная цена')}, $`}
+                        data-testid="prh-price-usd"
+                        title={draft && !nov && draft.priceUsd0 !== null && usdPriceChanged(draft) ? `${t('Было')}: $${n2(draft.priceUsd0)}` : undefined}
+                      />
+                    ) : (
                     <NumberInput
                       className={'prh-num' + (draft && !nov && num(form.price) !== form.price0 ? ' changed' : '')}
                       value={form.price}
@@ -860,6 +942,7 @@ export default function NewArrival({ products, suppliers, onSaved, raw = false, 
                       aria-label={t('Розничная цена')}
                       title={draft && !nov && num(form.price) !== form.price0 ? `${t('Было')}: ${money(form.price0)}` : undefined}
                     />
+                    )}
                     <label className="prh-unit prh-mk">
                       <NumberInput
                         value={form.mk ?? markupOf(cost, form.price)}
@@ -872,10 +955,26 @@ export default function NewArrival({ products, suppliers, onSaved, raw = false, 
                       />
                       <span>%</span>
                     </label>
-                    {draft && !nov && num(form.price) !== form.price0 && <span className="prh-was">{t('Было')}: {money(form.price0)}</span>}
+                    {/* Цена в долларах — рядом сразу сомони по курсу: по ним ценник и остаток */}
+                    {draft && vUsd && (kurs > 0
+                      ? <span className="prh-note" data-testid="prh-price-somoni">= <b>{money(num(form.price))}</b></span>
+                      : <span className="prh-note prh-need-rate">{t('Укажите курс доллара')}</span>)}
+                    {draft && !nov && !vUsd && num(form.price) !== form.price0 && <span className="prh-was">{t('Было')}: {money(form.price0)}</span>}
                   </div>
                 </div>
-                {!novComposite && draft?.div && (
+                {/* ── Штука долларового товара (1.8.37) ── */}
+                {/* У него штука — долларовая цена / штук в упаковке, и своей цены штуки не
+                    бывает: касса её не применяет. Поэтому вместо поля — расчёт в долларах */}
+                {!novComposite && draft?.div && vUsd && (
+                  <div className="prh-f prh-f-info" data-tour="af.piece">
+                    <label>{draft.ves ? `${t('Цена за 1')} ${t(draft.unit)}, $` : `${t('Цена за 1 шт')}, $`}</label>
+                    <div className="prh-ctl prh-piece">
+                      <b className="prh-val" data-testid="prh-piece-usd">${n2(piecePrice({ ...draft, price: form.priceUsd }))}</b>
+                      <span className="prh-note prh-note-wrap">{t('у товара по доллару своей цены штуки не бывает')}</span>
+                    </div>
+                  </div>
+                )}
+                {!novComposite && draft?.div && !vUsd && (
                   <div className="prh-f prh-f-info" data-tour="af.piece">
                     <label>{draft.ves ? `${t('Цена за 1')} ${t(draft.unit)}` : t('Цена за 1 шт')}</label>
                     {/* Слева — по расчёту (цена / штук в упаковке), справа — своя (1.5.11):
@@ -1171,7 +1270,8 @@ function SelectedPanel({ lines, checked, dialog }) {
     setPrihod((x) => ({
       lines: x.lines.filter((l) => !x.checked.includes(l.key)),
       checked: [],
-      ...(x.checked.includes(x.form.editKey) ? { form: blankForm() } : {}),
+      // Валюта (1.8.37) остаётся выбранной: накладную чаще вводят целиком в одной
+      ...(x.checked.includes(x.form.editKey) ? { form: { ...blankForm(), cur: x.cur } } : {}),
     }))
   }
 
@@ -1228,6 +1328,13 @@ function FinishPanel({ suppliers, sup, total, lines, dialog, toast, onSaved, edi
   const st = usePrihod()
   // Валюта — модуль (1.8.28): выключен — приход уходит в сомони без пометки о курсе
   const valyutaOn = useModul('valyuta')
+  const kurs = rateNum(st.rate)
+  // ── Доллар в накладной (1.8.37) ──
+  // Валюта у строк, а не у всей накладной: курс нужен, если хоть одну строку вводили по
+  // доллару. Он же пометкой уходит на документ — суммы в нём уже пересчитаны в сомони
+  const estUsdLines = valyutaOn && lines.some((l) => l.cur === 'usd')
+  // Сколько из этой накладной приходится на долларовые строки (в сомони — по курсу)
+  const usdTjs = useMemo(() => kop(lines.filter((l) => l.cur === 'usd').reduce((x, l) => x + lineTotal(l), 0)), [lines])
   const { method, paid, fromCash, sourceId } = st.pay
   const sources = useCashSources()
   const tills = useMemo(() => sources || [], [sources])
@@ -1245,8 +1352,8 @@ function FinishPanel({ suppliers, sup, total, lines, dialog, toast, onSaved, edi
         return editLine(l)
       }
     }
-    // Накладная в долларах без курса: цены в сомони не посчитать — приход не проводим
-    if (valyutaOn && st.cur === 'usd' && !rateNum(st.rate)) return toast(tr('Укажите курс доллара'), 'err')
+    // Долларовые строки без курса: цены в сомони не посчитать — приход не проводим
+    if (estUsdLines && !kurs) return toast(tr('Укажите курс доллара'), 'err')
     if (!method) return toast(tr('Выберите, чем заплатили поставщику'), 'err')
     if ((method === 'cash' || method === 'debt') && !sup) return toast(tr('Для этого способа выберите поставщика из справочника'), 'err')
     const debt = method === 'debt' ? Math.max(0, total - Math.max(0, Number(paid) || 0)) : 0
@@ -1265,9 +1372,10 @@ function FinishPanel({ suppliers, sup, total, lines, dialog, toast, onSaved, edi
         supplier: sup?.name || '',
         supplierId: sup?.id || '',
         debt,
-        // Валюта накладной — пометкой на документе: суммы уже пересчитаны в сомони
-        ...(valyutaOn && st.cur === 'usd' ? { currency: 'usd', rate: rateNum(st.rate) } : {}),
-        items: lines.map(toItem),
+        // Доллар в накладной — пометкой на документе: в ней есть строки, введённые по
+        // доллару (суммы в них уже пересчитаны в сомони по этому курсу)
+        ...(estUsdLines ? { currency: 'usd', rate: kurs } : {}),
+        items: lines.map((l) => toItem(l, st.rate)),
       }).catch((e) => toast(e.message, 'err'))
       toast(naSklad ? tr('Приход оприходован на склад') : tr('Приход оприходован, склад пополнен'))
       resetDraft()
@@ -1300,8 +1408,6 @@ function FinishPanel({ suppliers, sup, total, lines, dialog, toast, onSaved, edi
             tour="af.supplier"
             canAdd={can('suppliers.edit')}
           />
-          {/* Валюта накладной (1.8.26): доллар с курсом — только для ввода цен поставщика */}
-          <CurrencyBlock />
           <PayBlock tills={tills} total={total} canDebt={can('arrivals.debt')} tour="af.credit" />
           {/* Куда кладётся товар (1.8.0): в магазин — на продажу; на склад — в запас */}
           <KudaBlock />
@@ -1309,9 +1415,9 @@ function FinishPanel({ suppliers, sup, total, lines, dialog, toast, onSaved, edi
         <div className="prh-finish-total">
           <span>{t('К оплате поставщику')}</span>
           <b>{money(total)}</b>
-          {/* Накладная в долларах: рядом — сколько это в валюте по курсу (платим-то в ней) */}
-          {valyutaOn && st.cur === 'usd' && rateNum(st.rate) > 0 && (
-            <span className="prh-note" data-testid="prh-total-usd">${n2(tjsToUsd(total, st.rate))} · {t('курс')} {n2(rateNum(st.rate))}</span>
+          {/* Строки по доллару: рядом — сколько из этой суммы в валюте (платим-то в ней) */}
+          {estUsdLines && kurs > 0 && (
+            <span className="prh-note" data-testid="prh-total-usd">{t('по доллару')}: ${n2(tjsToUsd(usdTjs, st.rate))} · {t('курс')} {n2(kurs)}</span>
           )}
           {st.kuda === 'sklad' && can('sklad.view') && <span className="badge low" data-testid="prh-na-sklad" style={{ alignSelf: 'flex-start' }}>{t('Товар — на склад')}</span>}
           <small>{lines.length} {t('поз.')}{sup ? ` · ${sup.name}` : ''}</small>
@@ -1366,48 +1472,6 @@ export function KudaBlock() {
 // Четыре кнопки: из кассы (деньги уходят из ящика открытой смены — записывается
 // оплата поставщику и попадает в Z-отчёт), наличными мимо кассы, картой, в долг
 // (с полем «оплачено сейчас»; оплаченную часть тоже можно взять из ящика)
-// ── Валюта накладной (1.8.26) ──
-// Поставщик выставил счёт в долларах: цены вбивают в валюте, а в базу идут сомони по курсу.
-// Валюта только у прихода — остатки, продажи, долги и отчёты везде в сомони
-function CurrencyBlock() {
-  const t = useT()
-  const st = usePrihod()
-  // Модуль «Валюта в приходе» (1.8.28) выключен — выбора валюты нет вовсе
-  const valyutaOn = useModul('valyuta')
-  const usd = st.cur === 'usd'
-  if (!valyutaOn) return null
-  const kurs = rateNum(st.rate)
-  const KNOPKI = [['tjs', t('Сомони'), LuBanknote], ['usd', t('Доллар'), LuDollarSign]]
-  return (
-    <div style={{ margin: '4px 0 4px' }} data-testid="prh-currency">
-      <label style={{ display: 'block', fontSize: 13, color: 'var(--muted)', marginBottom: 6 }}>{t('Валюта накладной')}</label>
-      <div className="arr-pay">
-        {KNOPKI.map(([key, label, Icon]) => (
-          <button
-            key={key}
-            type="button"
-            className={'arr-pay-btn' + (st.cur === key ? ' active' : '')}
-            onClick={() => setCur(key)}
-            data-testid={`cur-${key}`}
-          >
-            <Icon size={16} />
-            <span>{label}</span>
-          </button>
-        ))}
-      </div>
-      {usd && (
-        <div className="field" style={{ maxWidth: 220, marginTop: 8, marginBottom: 0 }}>
-          <label>{t('Курс доллара')}</label>
-          <NumberInput value={st.rate} placeholder="9.20" onChange={(e) => setRate(e.target.value)} aria-label={t('Курс доллара')} data-testid="cur-rate" />
-        </div>
-      )}
-      {usd && (kurs > 0
-        ? <div className="arr-pay-hint" data-testid="cur-hint">{t('Цены поставщика вводятся в долларах — в базу идут сомони по курсу')} <b>{n2(kurs)}</b></div>
-        : <div className="arr-pay-hint">{t('Укажите курс доллара')}</div>)}
-    </div>
-  )
-}
-
 function PayBlock({ tills, total, canDebt, tour }) {
   const st = usePrihod()
   const { method, paid, fromCash, sourceId } = st.pay

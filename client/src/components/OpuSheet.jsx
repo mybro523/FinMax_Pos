@@ -2,6 +2,7 @@ import { getUser } from '../db/auth'
 import PrintDoc, { PrintLogo } from './PrintDoc'
 import { useT } from '../lib/i18n'
 import { opuSheet } from '../lib/opu'
+import { dollary } from '../lib/valyuta'
 import { fmtDate, fmtDateTime } from '../lib/time'
 
 // ── Лист «Отчёт о прибылях и убытках» ──
@@ -67,6 +68,15 @@ export default function OpuSheet({ d, from, to }) {
             })}
           </tbody>
         </table>
+        {/* ── Товары, проданные по доллару (1.8.37) ── */}
+        {/* Лист ведётся в сомони, и долларовые продажи в его строках уже есть — по курсу
+            своего чека. Здесь — сколько из этого продано по доллару, в долларах */}
+        {d.prodazhaUsd > 0 && (
+          <div className="opu-sheet-foot" data-testid="opu-sheet-usd">
+            {t('В том числе продано по доллару')}: {dollary(d.prodazhaUsd)} · {t('себестоимость')} {dollary(d.sebestoimostUsd)} · {t('валовой доход')} {dollary(d.valovoyUsd)}
+            {' · '}{t('в сомони по курсам чеков')}: {amount(d.prodazhaUsdTjs)}
+          </div>
+        )}
         <div className="opu-sheet-foot">
           {/* Название магазина и номер страницы — в нижнем поле листа (PrintPageStyle) */}
           {t('Напечатано')}: {fmtDateTime(new Date())}

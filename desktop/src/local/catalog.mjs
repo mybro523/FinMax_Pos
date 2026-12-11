@@ -55,6 +55,8 @@ function productView(row, u, recipe) {
     price: fromCents(row.priceC),
     // Своя цена штуки (1.5.11): пусто — своей нет
     piecePrice: row.pieceC === null || row.pieceC === undefined ? null : fromCents(row.pieceC),
+    // Цена в долларах (1.8.37): задана — товар продаётся по доллару, по курсу чека
+    priceUsd: row.priceUsdC === null || row.priceUsdC === undefined ? null : fromCents(row.priceUsdC),
     stock,
     minStock: row.minStock,
     unit: row.unit,

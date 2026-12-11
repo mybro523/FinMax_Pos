@@ -12,6 +12,15 @@ import { CheckoutDto } from './dto'
 import { WEB_SHIFT } from '../shifts/shifts.service'
 import { NO_SHIFT_SALE } from '../shifts/till'
 
+// ── Сообщения про доллар (1.8.37) ──
+// Одни и те же слова на сайте, в кассе и в обмене: кассир видит одно и то же, где бы ни пробил чек
+export const NUZHEN_KURS = 'В чеке есть товар по доллару — укажите курс'
+export const DOLG_TOLKO_SOMONI = 'Долларовую часть в долг не берут — за неё надо заплатить'
+
+// Товар продаётся по доллару — если у карточки есть долларовая цена и она больше нуля.
+// Ноль — это «цены нет»: иначе товар ушёл бы с кассы за 0 долларов
+export const vUsdTovar = (p: { priceUsd: Prisma.Decimal | null }) => p.priceUsd !== null && D(p.priceUsd).gt(0)
+
 @Injectable()
 export class SalesService {
   constructor(private prisma: PrismaService) {}
@@ -36,6 +45,9 @@ export class SalesService {
 
   async checkout(dto: CheckoutDto, userId?: string) {
     const { items, payment, customerId, clientId } = dto
+    // ── Долларовая часть чека (1.8.37) ──
+    // Курс нужен только если в чеке есть долларовый товар — проверяем ниже, когда товары уже прочитаны
+    const rate = D(dto.rate ?? 0)
     if (payment === 'debt' && !customerId) {
       throw new BadRequestException('Для продажи в долг укажите клиента')
     }
@@ -96,7 +108,15 @@ export class SalesService {
       // Позиции чека + суммы. Упаковки — по цене упаковки, отдельные штуки — по своей цене
       // штуки, если её задали, иначе цена упаковки / штук в упаковке (common/piece.ts)
       let total = D(0)
-      let cost = D(0)
+      // Долларовые строки считаются своим итогом, в долларах: складывать с сомони нельзя.
+      // Себестоимость у них всё равно в сомони (товар куплен за сомони) — в доллары её
+      // переводим по курсу чека, чтобы долларовая прибыль считалась в долларах
+      let totalUsd = D(0)
+      let costUsd = D(0)
+      // Себестоимость сомониевой части — к сомониевой прибыли, долларовой — к долларовой
+      let costTjs = D(0)
+      const usdLines = lines.filter((l) => vUsdTovar(byId.get(l.productId)!))
+      if (usdLines.length && !rate.gt(0)) throw new BadRequestException(NUZHEN_KURS)
       // Себестоимость ОДНОЙ штуки составного товара — сумма стоимости его ингредиентов
       // (цена ингредиента за штуку × сколько его в составе). У обычного товара — как прежде
       const comp = (pid: string) => recipes.get(pid)
@@ -114,20 +134,31 @@ export class SalesService {
         const own = ownPiece(p)
         const recipe = comp(p.id)
         const unitCost = recipe ? compositeUnitCost(recipe) : D(p.cost).dividedBy(upp)
+        // Товар по доллару (1.8.37): цена и скидка у него в долларах, своей цены штуки нет —
+        // штука стоит доллар за упаковку / штук в упаковке.
         // Единица — обязательно: своя цена дробного товара — за килограмм (common/piece.ts)
-        const gross = grossOf({ qty: l.qty, pieces: l.pieces, price: p.price, piecePrice: own, unitsPerPack: upp, unit: p.unit })
+        const vUsd = vUsdTovar(p)
+        const gross = vUsd
+          ? grossOf({ qty: l.qty, pieces: l.pieces, price: p.priceUsd!, piecePrice: null, unitsPerPack: upp, unit: p.unit })
+          : grossOf({ qty: l.qty, pieces: l.pieces, price: p.price, piecePrice: own, unitsPerPack: upp, unit: p.unit })
         const discount = Prisma.Decimal.min(Prisma.Decimal.max(0, D(l.discount)), gross)
-        total = total.plus(gross.minus(discount))
-        cost = cost.plus(unitCost.times(units))
+        if (vUsd) {
+          totalUsd = totalUsd.plus(gross.minus(discount))
+          costUsd = costUsd.plus(unitCost.times(units).dividedBy(rate))
+        } else {
+          total = total.plus(gross.minus(discount))
+          costTjs = costTjs.plus(unitCost.times(units))
+        }
         return {
+          currency: vUsd ? 'usd' : '',
           productId: p.id,
           name: p.name,
           qty: l.qty,
           pieces: l.pieces,
           unitsPerPack: upp,
-          price: p.price,
+          price: vUsd ? p.priceUsd! : p.price,
           // Цена штуки, по которой продали, — снимком: возврат и отчёты считают по ней
-          piecePrice: own,
+          piecePrice: vUsd ? null : own,
           // И единица — снимком: по ней читается своя цена (у дробного она за килограмм)
           unit: p.unit,
           // Себестоимость за упаковку снимком: у составного — из ингредиентов, иначе из карточки
@@ -159,6 +190,8 @@ export class SalesService {
       }
 
       // Долг клиента — атомарный инкремент на точной Decimal-колонке
+      // Весь чек в долларах, а платят в долг — в долг записать было бы нечего: долги ведутся в сомони
+      if (payment === 'debt' && totalUsd.gt(0) && total.lte(0)) throw new BadRequestException(DOLG_TOLKO_SOMONI)
       if (payment === 'debt' && customerId) {
         const c = await tx.customer.findUnique({ where: { id: customerId }, select: { id: true } })
         if (!c) throw new NotFoundException('Клиент не найден')
@@ -175,8 +208,14 @@ export class SalesService {
         data: {
           clientId: clientId ?? null,
           total,
-          cost,
-          profit: total.minus(cost),
+          cost: costTjs,
+          profit: total.minus(costTjs),
+          // Долларовая часть — своими суммами, в долларах (1.8.37)
+          totalUsd,
+          costUsd: costUsd.toDecimalPlaces(2),
+          profitUsd: totalUsd.minus(costUsd).toDecimalPlaces(2),
+          rate: totalUsd.gt(0) ? rate : null,
+          paymentUsd: totalUsd.gt(0) ? dto.paymentUsd || 'cash' : null,
           payment,
           payVia: payVia || null,
           customerId: payment === 'debt' ? customerId : null,

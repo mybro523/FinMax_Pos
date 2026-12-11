@@ -79,7 +79,7 @@ export async function setSupplierRefund(tx: Tx, shiftId: string) {
 // факт всегда равен ожидаемому, расхождения нет. Сумму считает сервер; что прислали сайт или
 // касса (прежние версии ещё присылают свою), не важно. Недостачу отмечают изъятием до
 // закрытия смены
-export async function shiftTotals(tx: Tx, shift: { id: string; openingCash: Prisma.Decimal | number | string }) {
+export async function shiftTotals(tx: Tx, shift: { id: string; openingCash: Prisma.Decimal | number | string; openingCashUsd?: Prisma.Decimal | number | string | null }) {
   // Продажи именно этой смены — по shiftId (а не по диапазону дат)
   const sales = await tx.sale.findMany({ where: { shiftId: shift.id }, include: { items: true } })
 
@@ -92,6 +92,14 @@ export async function shiftTotals(tx: Tx, shift: { id: string; openingCash: Pris
   const byService = new Map<string, Prisma.Decimal>()
   let profit = D(0)
   let discount = D(0)
+  // ── Доллары смены (1.8.37) ──
+  // Долларовая часть чека оплачивается отдельно и ложится в свой ящик: складывать с
+  // сомони её нельзя. В долг долларовую часть не берут, возврат считается в сомони по курсу
+  // чека — поэтому долларовых долгов и долларовых возвратов тут нет
+  let salesCashUsd = D(0)
+  let salesCardUsd = D(0)
+  let salesTransferUsd = D(0)
+  let profitUsd = D(0)
   for (const s of sales) {
     if (s.payment === 'cash') salesCash = salesCash.plus(s.total)
     else if (s.payment === 'card') salesCard = salesCard.plus(s.total)
@@ -101,6 +109,15 @@ export async function shiftTotals(tx: Tx, shift: { id: string; openingCash: Pris
       const via = s.payVia || '—'
       byService.set(via, (byService.get(via) || D(0)).plus(s.total))
     }
+    const usd = D(s.totalUsd ?? 0)
+    if (usd.gt(0)) {
+      // Чем заплатили за долларовую часть. У чеков старых касс отдельного способа нет — берём общий
+      const way = s.paymentUsd || s.payment
+      if (way === 'cash') salesCashUsd = salesCashUsd.plus(usd)
+      else if (way === 'card') salesCardUsd = salesCardUsd.plus(usd)
+      else if (way === 'transfer') salesTransferUsd = salesTransferUsd.plus(usd)
+    }
+    profitUsd = profitUsd.plus(s.profitUsd ?? 0)
     profit = profit.plus(s.profit)
     for (const i of s.items) discount = discount.plus(i.discount)
   }
@@ -136,6 +153,10 @@ export async function shiftTotals(tx: Tx, shift: { id: string; openingCash: Pris
   const { cashIn, cashOut } = await cashMovesOf(tx, shift.id)
 
   const totalSales = salesCash.plus(salesCard).plus(salesDebt).plus(salesTransfer)
+  const salesUsd = salesCashUsd.plus(salesCardUsd).plus(salesTransferUsd)
+  // Доллары в ящике: что было на начало плюс проданное за наличные доллары.
+  // Расходов, размена и изъятий в долларах нет — всё это ведётся в сомони
+  const expectedCashUsd = D(shift.openingCashUsd ?? 0).plus(salesCashUsd)
   // В ящике: что было + наличные продажи + погашения долга + внесено + вернули
   // поставщики в кассу − возвраты наличными − расходы из кассы − оплаты поставщикам
   // из кассы − изъято
@@ -170,6 +191,12 @@ export async function shiftTotals(tx: Tx, shift: { id: string; openingCash: Pris
     count: sales.length,
     expectedCash,
     difference: D(0),
+    salesUsd,
+    salesCashUsd,
+    salesCardUsd,
+    salesTransferUsd,
+    profitUsd,
+    expectedCashUsd,
   }
 }
 

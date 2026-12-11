@@ -184,6 +184,16 @@ export function parseSale(p: any, now?: number) {
     total: money(s.total, 'итог чека'),
     cost: money(s.cost, 'себестоимость чека'),
     profit: signedMoney(s.profit, 'прибыль чека'),
+    // ── Долларовая часть чека (1.8.37) ──
+    // Кассы до 1.8.37 её не шлют — чек целиком в сомони, как раньше
+    totalUsd: money(s.totalUsd ?? 0, 'долларовый итог чека'),
+    costUsd: money(s.costUsd ?? 0, 'долларовая себестоимость чека'),
+    profitUsd: signedMoney(s.profitUsd ?? 0, 'долларовая прибыль чека'),
+    rate: s.rate === undefined || s.rate === null || s.rate === '' ? null : money(s.rate, 'курс доллара'),
+    paymentUsd:
+      s.paymentUsd === undefined || s.paymentUsd === null || s.paymentUsd === ''
+        ? null
+        : oneOf(s.paymentUsd, ['cash', 'card', 'transfer'] as const, 'оплата долларовой части'),
     items: list(s.items, 'позиции чека', (i) => {
       const qty = int(i.qty, 'упаковки')
       const pieces = int(i.pieces ?? 0, 'штуки')
@@ -207,6 +217,8 @@ export function parseSale(p: any, now?: number) {
         unit: i.unit === undefined || i.unit === null ? null : text(i.unit, 20).trim() || null,
         cost: money(i.cost, 'закупочная цена'),
         discount: money(i.discount ?? 0, 'скидка'),
+        // Строка продана по доллару (1.8.37): цена и скидка в долларах, себестоимость — в сомони
+        currency: i.currency === 'usd' ? 'usd' : '',
       }
     }),
   }
@@ -588,6 +600,8 @@ function productFields(src: any) {
   if (has(src, 'price')) out.price = money(src.price, 'цена')
   // Своя цена штуки: пусто — своей нет (1.5.11)
   if (has(src, 'piecePrice')) out.piecePrice = src.piecePrice === null || src.piecePrice === '' ? null : money(src.piecePrice, 'цена штуки')
+  // Цена в долларах (1.8.37): пусто или ноль — товар обычный, сомониевый
+  if (has(src, 'priceUsd')) out.priceUsd = src.priceUsd === null || src.priceUsd === '' ? null : money(src.priceUsd, 'цена в долларах')
   if (has(src, 'minStock')) out.minStock = int(src.minStock, 'минимальный остаток')
   if (has(src, 'unitsPerPack')) out.unitsPerPack = int(src.unitsPerPack, 'штук в упаковке', 1, MAX_UPP)
   // Пусто — единица по умолчанию (17.11.2026): штуки, упаковка из нескольких штук — «уп»
@@ -606,7 +620,7 @@ function productFields(src: any) {
   if (has(src, 'forSale')) out.forSale = src.forSale !== false
   return out
 }
-export const PRODUCT_EDIT_FIELDS = ['name', 'barcode', 'category', 'type', 'cost', 'price', 'piecePrice', 'minStock', 'unit', 'unitsPerPack', 'dosage', 'analogIds', 'image', 'forSale']
+export const PRODUCT_EDIT_FIELDS = ['name', 'barcode', 'category', 'type', 'cost', 'price', 'priceUsd', 'piecePrice', 'minStock', 'unit', 'unitsPerPack', 'dosage', 'analogIds', 'image', 'forSale']
 
 export function parseProductCreate(p: any, now?: number) {
   const x = obj(obj(p, 'товар').product, 'товар')
@@ -626,6 +640,7 @@ export function parseProductCreate(p: any, now?: number) {
     cost: (f.cost as number) ?? 0,
     price: (f.price as number) ?? 0,
     piecePrice: (f.piecePrice as number | null | undefined) ?? null,
+    priceUsd: (f.priceUsd as number | null | undefined) ?? null,
     minStock: (f.minStock as number) ?? 5,
     unit: (f.unit as string) ?? (upp > 1 ? 'уп' : 'шт'),
     unitsPerPack: upp,

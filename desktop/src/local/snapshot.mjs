@@ -94,10 +94,10 @@ function applyProducts(db, products, batches, full, now) {
   const upsertProduct = q(
     db,
     `INSERT INTO products
-       (id, ord, name, barcode, category, type, priceC, pieceC, minStock, unit, unitsPerPack, dosage, image, analogIds, forSale, recipeMode, createdAt, sCostC, costC, sExpiry, expiryDate)
-     VALUES (@id, @ord, @name, @barcode, @category, @type, @priceC, @pieceC, @minStock, @unit, @upp, @dosage, @image, @analogIds, @forSale, @recipeMode, @createdAt, @costC, @costC, @expiry, @expiry)
+       (id, ord, name, barcode, category, type, priceC, pieceC, priceUsdC, minStock, unit, unitsPerPack, dosage, image, analogIds, forSale, recipeMode, createdAt, sCostC, costC, sExpiry, expiryDate)
+     VALUES (@id, @ord, @name, @barcode, @category, @type, @priceC, @pieceC, @priceUsdC, @minStock, @unit, @upp, @dosage, @image, @analogIds, @forSale, @recipeMode, @createdAt, @costC, @costC, @expiry, @expiry)
      ON CONFLICT(id) DO UPDATE SET
-       name = excluded.name, barcode = excluded.barcode, category = excluded.category, type = excluded.type, priceC = excluded.priceC, pieceC = excluded.pieceC,
+       name = excluded.name, barcode = excluded.barcode, category = excluded.category, type = excluded.type, priceC = excluded.priceC, pieceC = excluded.pieceC, priceUsdC = excluded.priceUsdC,
        minStock = excluded.minStock, unit = excluded.unit, unitsPerPack = excluded.unitsPerPack, dosage = excluded.dosage,
        image = excluded.image,
        analogIds = excluded.analogIds, forSale = excluded.forSale, recipeMode = excluded.recipeMode, createdAt = excluded.createdAt, sCostC = excluded.sCostC, costC = excluded.costC,
@@ -121,6 +121,8 @@ function applyProducts(db, products, batches, full, now) {
       priceC: toCents(p.price),
       // Своя цена штуки (1.5.11): сервер прежней версии поля не шлёт — своей нет
       pieceC: pieceCentsIn(p.piecePrice),
+      // Цена в долларах (1.8.37): пусто — товар обычный, продаётся за сомони
+      priceUsdC: pieceCentsIn(p.priceUsd),
       minStock: wholeNonNeg(p.minStock),
       unit: String(p.unit ?? (uppOf(p) > 1 ? 'уп' : 'шт')),
       upp: uppOf(p),

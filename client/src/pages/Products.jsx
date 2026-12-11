@@ -20,6 +20,7 @@ import { useModul } from '../lib/useModul'
 import { useCategories, categoryNames } from '../lib/categories'
 import { sellsBelowCost } from '../lib/pricing'
 import ProductForm, { productPayload, vesUpText, repackNeeded } from '../components/ProductForm'
+import { tovarVUsd, dollary } from '../lib/valyuta'
 import Lightbox from '../components/Lightbox'
 import ExportPechat, { PrintSheet } from '../components/ExportPechat'
 import { skachatXlsx } from '../lib/excel'
@@ -203,6 +204,8 @@ export default function Products({ raw = false }) {
       ...p,
       cost: String(p.cost), price: String(p.price), minStock: String(p.minStock),
       piecePrice: Number(p.piecePrice) > 0 ? String(p.piecePrice) : '',
+      // Цена в долларах (1.8.37): задана — товар продаётся по доллару; пусто — обычный
+      priceUsd: Number(p.priceUsd) > 0 ? String(p.priceUsd) : '',
       // Весовой товар правится в килограммах: 12 кг 350 г -> «12.35»
       stock: isVesovoy(p) ? String(stockUnits(p) / 1000) : String(p.stock),
       unit: p.unit || '',
@@ -228,6 +231,8 @@ export default function Products({ raw = false }) {
   }
 
   const totalValue = svoi.reduce((s, p) => s + stockValue(p), 0)
+  // Долларовые товары (1.8.37): нет ни одного — в выгрузке нет и столбца «Продажа, $»
+  const usdEst = useMemo(() => svoi.some(tovarVUsd), [svoi])
 
 
   // Выгрузка и печать: ВСЕГДА весь раздел целиком, независимо от поиска и фильтров —
@@ -239,6 +244,7 @@ export default function Products({ raw = false }) {
     { header: t('Тип'), key: 'type', width: 16 },
     { header: t('Ед.'), key: 'unit', width: 9 },
     { header: t('Продажа'), key: 'price', width: 13, money: true },
+    ...(usdEst ? [{ header: t('Продажа, $'), key: 'priceUsd', width: 13, money: true }] : []),
     { header: t('Остаток'), key: 'ostatok', width: 13, num: true },
     ...(srokOn ? [{ header: t('Годен до'), key: 'exp', width: 13 }] : []),
   ]
@@ -253,6 +259,8 @@ export default function Products({ raw = false }) {
           type: p.type || '—',
           unit: edinica(p),
           price: Number(p.price) || 0,
+          // Цена в долларах (1.8.37): у обычного товара пусто — столбец не путает
+          priceUsd: tovarVUsd(p) ? Number(p.priceUsd) : '',
           ostatok: stockText(p),
           exp: p.expiryDate ? String(p.expiryDate).slice(0, 10) : '—',
         })),
@@ -354,7 +362,18 @@ export default function Products({ raw = false }) {
                     </td>
                     <td className="tag-cat" data-label={t('Штрихкод')}>{p.barcode}</td>
                     <td data-label={t('Категория')}>{p.category}{p.type ? <div className="tag-cat">{t(p.type)}</div> : null}</td>
-                    <td className="num" data-label={t('Продажа')}><b>{money(p.price)}</b></td>
+                    {/* Долларовый товар (1.8.37): цена в долларах — главная, по ней продают;
+                        сомониевая рядом мелко — снимок по курсу прихода (ценник, стоимость склада) */}
+                    <td className="num" data-label={t('Продажа')}>
+                      {tovarVUsd(p) ? (
+                        <>
+                          <b data-testid="prod-usd">{dollary(p.priceUsd)}</b>
+                          <div className="tag-cat">{money(p.price)}</div>
+                        </>
+                      ) : (
+                        <b>{money(p.price)}</b>
+                      )}
+                    </td>
                     <td className="num" data-label={t('Остаток')}>
                       {/* Собирается в чеке — остатка нет, показываем «собрать N». Делается
                           заранее выпуском (1.8.33) — остаток обычный, как у купленного */}

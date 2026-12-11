@@ -11,6 +11,7 @@ import { normalizeScan, canonBarcode } from '../lib/scan.js'
 import { serverNow } from '../lib/time.js'
 import { uppOf, unitCost, sellableUnits, expiredUnits, stockUnits, splitUnits, lineGross, ownPiecePrice, isVesovoy, kgText, edinica, isDivisible, KG } from '../lib/units.js'
 import { isSaleComposite } from '../lib/recipe.js'
+import { strokaVUsd, kursNum, NUZHEN_KURS } from '../lib/valyuta.js'
 import { buildOfflineSale, enqueueSale, isNetworkFailure, markOffline, offlineEnabled, offlineNow, saleView } from '../lib/offlineSales.js'
 
 // Короткие перебои связи (Wi-Fi моргнул) не должны беспокоить кассира: тихо пробуем ещё раз.
@@ -50,12 +51,21 @@ export function findByBarcode(code) {
 // (server/src/shifts/till.ts): без связи сайт проверяет это сам
 export const NO_SHIFT_SALE = 'Сначала откройте смену: без открытой смены продажа невозможна.'
 
+// Деньги — до дирама: 0,1 + 0,2 в двоичной арифметике не равно 0,3
+const kop = (v) => Math.round((Number(v) || 0) * 100) / 100
+
 // Провести продажу. items: [{productId, name, qty(упаковки), pieces(штуки), price, cost, unitsPerPack, discount}]
 // Возвращает { sale, synced }: sale — чек для немедленной печати (считается локально,
 // цифры те же, что на сервере), synced — промис фоновой записи (для показа ошибки).
 // Бросает исключение сразу только при явных ошибках ввода (пустая корзина, нет остатка).
+//
+// ── Доллар в цене товара (1.8.37) ──
+// У строки с currency: 'usd' цена и скидка — в ДОЛЛАРАХ: такие строки считаются своим
+// итогом (totalUsd) и платятся отдельно (paymentUsd). rate — курс чека: по нему
+// долларовая себестоимость (товар-то куплен за сомони) переводится в доллары, как на
+// сервере. В долг идёт только сомониевая часть — долларовую покупатель платит сразу
 
-export function checkout({ items, payment, payVia, customer }) {
+export function checkout({ items, payment, payVia, customer, rate = 0, paymentUsd = '' }) {
   if (!items.length) throw new Error('Корзина пуста')
 
   // ── Товар мог сменить номер, пока лежал в корзине ──
@@ -112,17 +122,27 @@ export function checkout({ items, payment, payVia, customer }) {
 
   const saleItems = items.map((i) => {
     const upp = uppOf(i)
-    const line = { qty: Number(i.qty) || 0, pieces: Number(i.pieces) || 0, unitsPerPack: upp, unit: i.unit || '', price: i.price, piecePrice: i.piecePrice ?? null }
+    const vUsd = strokaVUsd(i)
+    // У долларовой строки своей цены штуки не бывает: штука — доллар за упаковку / штук
+    const line = { qty: Number(i.qty) || 0, pieces: Number(i.pieces) || 0, unitsPerPack: upp, unit: i.unit || '', price: i.price, piecePrice: vUsd ? null : i.piecePrice ?? null }
     // Упаковки — по цене упаковки, штуки — по своей цене штуки, если задана (как сервер)
     const gross = lineGross(line)
     const discount = Math.min(Math.max(0, Number(i.discount) || 0), gross)
-    return { productId: i.productId, name: i.name, ...line, piecePrice: ownPiecePrice(line), cost: i.cost, discount }
+    return { productId: i.productId, name: i.name, currency: vUsd ? 'usd' : '', ...line, piecePrice: ownPiecePrice(line), cost: i.cost, discount }
   })
-  const total = saleItems.reduce((s, i) => s + lineGross(i) - i.discount, 0)
-  const cost = saleItems.reduce((s, i) => {
-    const units = i.qty * i.unitsPerPack + i.pieces
-    return s + ((i.cost || 0) / i.unitsPerPack) * units
-  }, 0)
+  // Курс нужен, только если в чеке есть долларовая строка
+  const kurs = kursNum(rate)
+  if (saleItems.some(strokaVUsd) && !kurs) throw new Error(NUZHEN_KURS)
+  const vSvoem = (f) => saleItems.reduce((s, i) => s + (strokaVUsd(i) ? 0 : f(i)), 0)
+  const vUsdah = (f) => saleItems.reduce((s, i) => s + (strokaVUsd(i) ? f(i) : 0), 0)
+  const netOf = (i) => lineGross(i) - i.discount
+  const costOf = (i) => ((i.cost || 0) / i.unitsPerPack) * (i.qty * i.unitsPerPack + i.pieces)
+  const total = vSvoem(netOf)
+  const totalUsd = kop(vUsdah(netOf))
+  const cost = vSvoem(costOf)
+  // Себестоимость долларовых строк — в сомони (товар куплен за сомони): в доллары
+  // переводим по курсу чека, чтобы долларовая прибыль считалась в долларах
+  const costUsd = kurs > 0 ? kop(vUsdah(costOf) / kurs) : 0
 
   const prevP = db.get('products')
   const prevS = db.get('sales')
@@ -139,6 +159,12 @@ export function checkout({ items, payment, payVia, customer }) {
     total,
     cost,
     profit: total - cost,
+    // Долларовая часть чека (1.8.37) — своими итогами, в долларах
+    totalUsd,
+    costUsd,
+    profitUsd: kop(totalUsd - costUsd),
+    rate: totalUsd > 0 ? kurs : null,
+    paymentUsd: totalUsd > 0 ? paymentUsd || 'cash' : null,
     payment,
     // Через какой сервис пришёл перевод — только у оплаты переводом
     payVia: payment === 'transfer' ? payVia || null : null,
@@ -156,6 +182,7 @@ export function checkout({ items, payment, payVia, customer }) {
     return { ...p, ...splitUnits(stockUnits(p) - need, p) }
   }))
   setCollection('sales', [tempSale, ...prevS])
+  // В долг уходит только сомониевая часть: долларовую покупатель платит сразу (1.8.37)
   if (payment === 'debt' && customer) {
     setCollection('customers', prevC.map((c) => (c.id === customer.id ? { ...c, debt: (c.debt || 0) + total } : c)))
   }
@@ -173,6 +200,8 @@ export function checkout({ items, payment, payVia, customer }) {
     const sale = buildOfflineSale({
       lines: saleItems,
       payment,
+      rate: kurs,
+      paymentUsd,
       payVia,
       customerId: payment === 'debt' && customer ? customer.id : null,
       shiftId: openShiftId,
@@ -193,6 +222,9 @@ export function checkout({ items, payment, payVia, customer }) {
       : postWithRetry('/sales', {
           items: saleItems.map((i) => ({ productId: i.productId, qty: i.qty, pieces: i.pieces, discount: i.discount })),
           payment,
+          // Курс чека и оплата долларовой части (1.8.37): цены сервер берёт свои — наши
+          // в запрос не идут, поэтому и валюту строки он определяет сам, по карточке
+          ...(totalUsd > 0 ? { rate: kurs, paymentUsd: paymentUsd || 'cash' } : {}),
           payVia: payment === 'transfer' ? payVia : undefined,
           customerId: payment === 'debt' && customer ? customer.id : undefined,
           // Ключ один и тот же у всех повторов: сервер не создаст второй чек,
@@ -257,6 +289,12 @@ export function receiveArrival({ supplier, supplierId, debt, payMethod, paidCash
     ...(Number(i.price) > 0 ? { price: Math.round(Number(i.price) * 100) / 100 } : {}),
     // Своя цена за 1 шт (1.5.11): прислана — ставим (null — своей больше нет); нет поля — не трогаем
     ...(i.piecePrice !== undefined ? { piecePrice: Number(i.piecePrice) > 0 ? Math.round(Number(i.piecePrice) * 100) / 100 : null } : {}),
+    // ── Валюта строки (1.8.37) ──
+    // Строку вводили по доллару: cost и price выше уже в сомони по курсу, а priceUsd —
+    // цена продажи в долларах. Она делает товар долларовым: касса продаёт его по доллару
+    ...(i.currency === 'usd'
+      ? { currency: 'usd', rate: Number(i.rate) || 0, priceUsd: Number(i.priceUsd) > 0 ? Math.round(Number(i.priceUsd) * 100) / 100 : 0 }
+      : {}),
   }))
   // Цена за упаковку строки (за мешок, за килограмм): штуки сверх целых упаковок (граммы
   // весового) оплачиваются долей — как считает сервер
@@ -292,7 +330,12 @@ export function receiveArrival({ supplier, supplierId, debt, payMethod, paidCash
     // Граммы сверх целых килограммов складываются со вскрытым остатком и
     // перекладываются в целые — иначе «350 + 800 г» показывались бы как 1150 г
     const vsego = stockUnits(p) + arrItems.filter((i) => i.productId === p.id).reduce((s, i) => s + i.qty * i.unitsPerPack + i.pieces, 0)
-    const next = { ...card, ...splitUnits(vsego, card), ...(it.price ? { price: it.price } : {}), ...('piecePrice' in it ? { piecePrice: it.piecePrice } : {}) }
+    // Цена в долларах (1.8.37): назначили в долларах — товар сразу долларовый (касса
+    // продаёт по доллару), назначили в сомони — перестаёт. Цену не трогали — как было.
+    // Цена строки — за её упаковку, карточке она ставится за упаковку товара
+    const posledn = arrItems.filter((i) => i.productId === p.id && i.price).pop()
+    const usdC = !posledn ? {} : { priceUsd: posledn.currency === 'usd' && posledn.priceUsd > 0 ? Math.round((posledn.priceUsd / posledn.unitsPerPack) * upp * 100) / 100 : null }
+    const next = { ...card, ...splitUnits(vsego, card), ...(it.price ? { price: it.price } : {}), ...usdC, ...('piecePrice' in it ? { piecePrice: it.piecePrice } : {}) }
     // Своя цена — только у товара, упаковку которого вскрывают: убрали мешок — уходит и она
     return isDivisible(next) ? next : { ...next, piecePrice: null }
   }))
@@ -321,6 +364,8 @@ export function receiveArrival({ supplier, supplierId, debt, payMethod, paidCash
         ...(i.expiryDate ? { expiryDate: i.expiryDate } : {}),
         ...(i.price ? { price: i.price } : {}),
         ...('piecePrice' in i ? { piecePrice: i.piecePrice } : {}),
+        // Валюта строки (1.8.37): по priceUsd сервер делает товар долларовым
+        ...(i.currency === 'usd' ? { currency: 'usd', ...(i.rate > 0 ? { rate: i.rate } : {}), priceUsd: i.priceUsd } : {}),
       })),
     })
     .then((arrival) => {

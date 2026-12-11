@@ -23,6 +23,12 @@ export class CheckoutDto {
 
   @IsOptional() @IsString() customerId?: string
 
+  // ── Долларовая часть чека (1.8.37) ──
+  // Курс, по которому проданы долларовые товары, и чем за них заплатили. В долг
+  // долларовую часть не берут: долги ведутся в сомони
+  @IsOptional() @IsNumber() @Min(0) rate?: number
+  @IsOptional() @IsIn(['cash', 'card', 'transfer']) paymentUsd?: 'cash' | 'card' | 'transfer'
+
   // Ключ повторной отправки: одинаковый у повторов одной и той же продажи
   @IsOptional() @IsString() clientId?: string
 }

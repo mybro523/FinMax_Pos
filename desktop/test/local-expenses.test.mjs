@@ -157,7 +157,10 @@ test('расход из кассы ложится в смену этой кас�
   assert.deepEqual(Object.keys(closed), [
     'id', 'openedAt', 'closedAt', 'openingCash', 'countedCash', 'totalSales', 'salesCash', 'salesCard', 'salesDebt', 'debtPaid',
     'refundCash', 'refundTotal', 'refundCost', 'expenseCash', 'cashIn', 'cashOut', 'supplierCash', 'supplierRefund', 'salesTransfer', 'transferBy', 'profit',
-    'discount', 'count', 'expectedCash', 'difference', 'userId', 'user',
+    'discount', 'count', 'expectedCash', 'difference',
+    // Доллары смены (1.8.37)
+    'salesUsd', 'salesCashUsd', 'salesCardUsd', 'salesTransferUsd', 'profitUsd', 'expectedCashUsd',
+    'userId', 'user',
   ])
   // Смена закрыта — брать из неё деньги больше нельзя
   assert.deepEqual(cashSources(db, 'kassa-1'), [])

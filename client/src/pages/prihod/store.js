@@ -31,6 +31,12 @@ export const blankForm = () => ({
   disc: '', // скидка поставщика, %
   price: '', // цена продажи
   price0: 0, // цена продажи до прихода
+  // ── Валюта строки (1.8.37) ──
+  // Какой валютой вводят ЭТУ строку и розничная цена в долларах. Переключатель стоит в
+  // самой форме: телефон вводят по доллару, воду — по сомони, обе в одной накладной
+  cur: 'tjs',
+  priceUsd: '',
+  priceUsd0: null, // цена в долларах до прихода (null — товар был сомониевым)
   piece: '', // своя цена за 1 шт (1.5.11): пусто — по расчёту (цена / штук в упаковке)
   piece0: null, // своя цена штуки до прихода (null — своей не было)
   mk: null, // наценка, пока её вписывают
@@ -152,26 +158,46 @@ export function resetDraft() {
 // курс только пересчитывает ввод. Рядом с ценой в сомони (base) у строки лежит и то, что
 // вписали в валюте (usd), — поэтому, поправив курс, пересчитываем ВСЕ строки, а не только
 // новые: иначе накладная осталась бы наполовину по старому курсу
-const reUsd = (o, rate) => (String(o.usd ?? '').trim() === '' ? o : { ...o, base: String(usdToTjs(o.usd, rate)) })
+// С 1.8.37 так же пересчитывается и розничная цена, вписанная в долларах
+const reUsd = (o, rate) => {
+  let next = o
+  if (String(o.usd ?? '').trim() !== '') next = { ...next, base: String(usdToTjs(o.usd, rate)) }
+  if (String(o.priceUsd ?? '').trim() !== '') next = { ...next, price: String(usdToTjs(o.priceUsd, rate)) }
+  return next
+}
 
 export function setRate(rate) {
   setPrihod((s) => ({ rate, lines: s.lines.map((l) => reUsd(l, rate)), form: reUsd(s.form, rate) }))
 }
 
-// Переключили валюту — числа не прыгают: та же цена, показанная в другой валюте
+// ── Переключили валюту в форме (1.8.37) ──
+// Валюта теперь у строки, а не у всей накладной: переключатель меняет только то, что
+// сейчас набирают. Уже добавленные строки остаются как были — иначе переключение
+// переписало бы цены товаров, которые давно привозят по сомони.
+// Числа в форме не прыгают: та же цена, показанная в другой валюте
 export function setCur(cur) {
   setPrihod((s) => {
-    if (cur === s.cur) return {}
+    // Сравниваем с валютой ФОРМЫ, а не накладной: долларовый товар встаёт долларовой
+    // строкой сам (NewArrival, choose), и накладная при этом остаётся сомониевой. Сравни
+    // мы с ней — кнопка «Сомони» у такой строки не нажималась бы вовсе
+    if (cur === s.form.cur) return {}
+    const k = rateNum(s.rate)
     const conv = cur === 'usd'
-      ? (o) => ({ ...o, usd: rateNum(s.rate) > 0 ? String(tjsToUsd(o.base, s.rate)) : '' })
-      : (o) => ({ ...o, usd: '' })
-    return { cur, lines: s.lines.map(conv), form: conv(s.form) }
+      ? (o) => ({ ...o, cur, usd: k > 0 ? String(tjsToUsd(o.base, s.rate)) : '', priceUsd: k > 0 ? String(tjsToUsd(o.price, s.rate)) : '' })
+      : (o) => ({ ...o, cur, usd: '', priceUsd: '' })
+    return { cur, form: conv(s.form) }
   })
 }
 
 // Вписали цену в долларах — рядом сразу кладём пересчёт в сомони (считается по нему)
 export function setUsdPrice(usd) {
   setPrihod((s) => ({ form: { ...s.form, usd, base: rateNum(s.rate) > 0 ? String(usdToTjs(usd, s.rate)) : '' } }))
+}
+
+// То же для РОЗНИЧНОЙ цены в долларах (1.8.37): рядом кладём сомони по курсу — по ним
+// печатают ценники и считают стоимость остатка, а касса продаёт по доллару
+export function setUsdRetail(priceUsd) {
+  setPrihod((s) => ({ form: { ...s.form, priceUsd, mk: null, price: rateNum(s.rate) > 0 ? String(usdToTjs(priceUsd, s.rate)) : '' } }))
 }
 
 export const setRet = (patch) => setPrihod((s) => ({ ret: { ...s.ret, ...(typeof patch === 'function' ? patch(s.ret) : patch) } }))

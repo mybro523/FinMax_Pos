@@ -177,3 +177,38 @@ test('лист для печати: у каждой подписи есть пе
   const missing = opuSheet(opuFinance({ from, to })).filter((r) => r.label && !keys.has(r.label)).map((r) => r.label)
   assert.deepEqual(missing, [])
 })
+
+// ── Доллар в цене товара (1.8.37) ──
+// Лист ОПУ ведётся в сомони: долларовая часть чека входит в «Продажу» и
+// «Себестоимость» по курсу СВОЕГО чека — ровно один раз, — а сколько из этого продано
+// по доллару, лист показывает отдельно, в долларах
+const usdSale = (totalUsd, costUsd, rate, over = {}) => ({
+  date: D, items: [], total: 0, cost: 0, profit: 0, payment: 'cash',
+  totalUsd, costUsd, profitUsd: Math.round((totalUsd - costUsd) * 100) / 100, rate, paymentUsd: 'cash', ...over,
+})
+
+test('ОПУ: долларовый чек входит в сомониевые строки по своему курсу — и только раз', () => {
+  const d = opuFinance({ sales: [usdSale(10, 6, 10.9)], from, to })
+  assert.equal(d.prodazha, 109, '$10 × 10,9')
+  assert.equal(d.sebestoimost, 65.4, '$6 × 10,9')
+  assert.equal(d.valovoy, 43.6)
+  assert.equal(d.kassa, 109)
+  // И отдельно, в долларах
+  assert.equal(d.prodazhaUsd, 10)
+  assert.equal(d.sebestoimostUsd, 6)
+  assert.equal(d.valovoyUsd, 4)
+  assert.equal(d.prodazhaUsdTjs, 109)
+})
+
+test('ОПУ: смешанный чек — сомониевая часть и долларовая вместе, валовой доход сходится', () => {
+  const d = opuFinance({ sales: [sale(1000, 600, 400), usdSale(10, 6, 10.9)], from, to })
+  assert.equal(d.prodazha, 1109)
+  assert.equal(d.sebestoimost, 665.4)
+  assert.equal(d.valovoy, 443.6, 'валовой доход = продажа − себестоимость, до дирама')
+})
+
+test('ОПУ: без долларовых продаж долларовые строки нулевые', () => {
+  const d = opuFinance({ sales: [sale(1000, 600, 400)], from, to })
+  assert.equal(d.prodazhaUsd, 0)
+  assert.equal(d.prodazha, 1000)
+})

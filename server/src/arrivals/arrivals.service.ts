@@ -163,7 +163,21 @@ export class ArrivalsService {
         const upp = lineUpp(it, p)
         const pieces = Math.max(0, Math.trunc(it.pieces || 0))
         if (it.qty * upp + pieces <= 0) throw new BadRequestException(`Укажите количество: ${p.name}`)
-        return { productId: p.id, name: p.name, qty: it.qty, pieces, unitsPerPack: upp, cost: D(it.cost), discount: discountOf(it.discount) }
+        // Валюта строки (1.8.37) — снимком: cost и price здесь в сомони, а это то, чем и по
+        // какому курсу считали. Без доллара ничего не храним — строка в сомони, как все прежние
+        const vUsd = it.currency === 'usd'
+        return {
+          productId: p.id,
+          name: p.name,
+          qty: it.qty,
+          pieces,
+          unitsPerPack: upp,
+          cost: D(it.cost),
+          discount: discountOf(it.discount),
+          currency: vUsd ? 'usd' : '',
+          rate: vUsd && Number(it.rate) > 0 ? D(it.rate!) : null,
+          priceUsd: vUsd && Number(it.priceUsd) > 0 ? D(it.priceUsd!).toDecimalPlaces(2) : null,
+        }
       })
 
       // Срок годности партии не обязателен: система универсальная, у хлеба или
@@ -224,6 +238,27 @@ export class ArrivalsService {
         await tx.product.update({ where: { id: pid }, data: { price } })
         priceMoved.add(pid)
       }
+      // ── Цена в долларах (1.8.37) ──
+      // Цену продажи вписали в долларах — товар становится долларовым и на кассе идёт по доллару.
+      // Вписали в сомони — перестаёт: цена снова сомониевая. Цену вовсе не трогали — всё
+      // остаётся как было. Цена в долларах — за упаковку строки, товару ставится за его упаковку
+      const newPriceUsd = new Map<string, Prisma.Decimal | null>()
+      items.forEach((it, n) => {
+        if (it.price === undefined || it.price === null) return
+        const upp = uppOf(byId.get(it.productId)!)
+        const v =
+          it.currency === 'usd' && Number(it.priceUsd) > 0
+            ? costInPack(D(it.priceUsd!).toDecimalPlaces(2), arrivalItems[n].unitsPerPack, upp).toDecimalPlaces(2)
+            : null
+        newPriceUsd.set(it.productId, v)
+      })
+      const priceUsdMoved = new Set<string>()
+      for (const [pid, priceUsd] of newPriceUsd) {
+        const was = byId.get(pid)!.priceUsd
+        if (was === null ? priceUsd === null : priceUsd !== null && D(was).equals(priceUsd)) continue
+        await tx.product.update({ where: { id: pid }, data: { priceUsd } })
+        priceUsdMoved.add(pid)
+      }
       // Своя цена штуки (у весового — килограмма) из строк прихода: прислана — ставим (или
       // убираем, если пусто); не прислана — остаётся прежней. Решает последняя строка товара
       const pieceMoved = await applyOwnPiece(tx, items, byId)
@@ -233,6 +268,7 @@ export class ArrivalsService {
         await stamp(tx, 'Product', pid, [
           ...(costMoved.has(pid) ? ['cost'] : []),
           ...(priceMoved.has(pid) ? ['price'] : []),
+          ...(priceUsdMoved.has(pid) ? ['priceUsd'] : []),
           ...(pieceMoved.has(pid) ? ['piecePrice'] : []),
           ...(packMoved.has(pid) ? ['unitsPerPack'] : []),
           ...(packScaled.has(pid) ? ['cost', 'price'] : []),

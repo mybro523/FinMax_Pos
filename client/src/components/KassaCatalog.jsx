@@ -2,6 +2,9 @@ import { memo } from 'react'
 import { money } from '../db/store'
 import { isVesovoy, kgText, isDivisible, pricePerPiece, sellableUnits, stockUnits, expiredUnits, hasExpired, edinica, pieceLabel, unitsText } from '../lib/units'
 import { isSaleComposite, compositeBuildable } from '../lib/recipe'
+// Доллар в цене товара (1.8.37): долларовый товар и в каталоге стоит в долларах — кассир
+// видит ровно ту цену, по которой товар уйдёт в чек
+import { tovarVUsd, dollary } from '../lib/valyuta'
 import { useT } from '../lib/i18n'
 
 // ── Каталог кассы ──
@@ -77,10 +80,13 @@ function KassaCatalog({ rows, byId, total, hi, showHi, outside, loading, noProdu
               {/* Цена, цена штуки и остаток — столбиком справа. Колонка каталога
                   узкая, и поставленные в ряд они не оставили бы места названию */}
               <span className="kc-right">
-                <b className="kc-price">{money(p.price)}</b>
+                <b className="kc-price">{tovarVUsd(p) ? dollary(p.priceUsd) : money(p.price)}</b>
                 {/* Весовой без мешка — «за 1 кг»; в мешке и делимая упаковка — цена мешка и
-                    цена килограмма (штуки) под ней */}
-                {isVesovoy(p) && !isDivisible(p)
+                    цена килограмма (штуки) под ней. У долларового товара вместо цены штуки —
+                    цена в сомони: по ней печатают ценник, но в чек идёт долларовая */}
+                {tovarVUsd(p)
+                  ? <span className="tag-cat">{money(p.price)}</span>
+                  : isVesovoy(p) && !isDivisible(p)
                   ? <span className="tag-cat">{t('за 1')} {t(edinica(p))}</span>
                   : isDivisible(p) && <span className="tag-cat">{money(pricePerPiece(p))}/{t(pieceLabel(p))}</span>}
                 <span className={'badge ' + (net ? 'debt' : composite ? 'ok' : p.stock <= p.minStock ? 'low' : 'ok')}>

@@ -107,7 +107,9 @@ export class ReturnsService {
           // Возвращаем деньги пропорционально тому, сколько реально заплатили за штуку
           // (с учётом скидки на позицию) — иначе при скидке касса не сошлась бы.
           const upp = line ? Math.max(1, line.unitsPerPack || 1) : uppOf(product)
-          const price = line ? D(line.price) : D(product.price)
+          // Цена строки возврата — всегда в сомони: у долларовой строки чека она в долларах,
+          // поэтому переводим по курсу чека (ниже так же считается и сама сумма возврата)
+          const price = line ? (line.currency === 'usd' ? D(line.price).times(D(sale?.rate ?? 0)) : D(line.price)) : D(product.price)
           const cost = line ? D(line.cost) : D(product.cost)
           const soldUnits = line ? line.qty * upp + line.pieces : units
           // Единица строки — снимком чека (1.5.12): своя цена дробного в нём — за килограмм.
@@ -118,9 +120,14 @@ export class ReturnsService {
           const paid = line ? gross.minus(D(line.discount)) : gross
           // По чеку — сначала отдельные штуки по своей цене штуки, сверх них — штуки из
           // упаковок; без своей цены — как всегда, поровну на штуку (common/piece.ts)
-          const amount = line
+          const summa = line
             ? refundOf({ qty: line.qty, pieces: line.pieces, price: line.price, piecePrice: line.piecePrice, unitsPerPack: upp, unit, discount: line.discount }, units, returnedBefore.get(it.productId) || 0)
             : (soldUnits > 0 ? paid.dividedBy(soldUnits) : D(0)).times(units)
+          // ── Возврат долларовой строки (1.8.37) ──
+          // Товар продали по доллару — цена в строке чека в долларах. Деньги возвращаем в
+          // сомони по курсу ТОГО ЖЕ чека: покупатель получает ровно то, что заплатил, а
+          // долги, касса и Z-отчёт остаются в одной валюте
+          const amount = line?.currency === 'usd' ? summa.times(D(sale?.rate ?? 0)) : summa
           total = total.plus(amount)
 
           returnItems.push({

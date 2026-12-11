@@ -9,6 +9,9 @@ export class CreateProductDto {
   // в минус выручку, прибыль и стоимость склада
   @IsOptional() @IsNumber() @Min(0) cost?: number
   @IsOptional() @IsNumber() @Min(0) price?: number
+  // Розничная цена В ДОЛЛАРАХ (1.8.37): больше нуля — товар продаётся за доллары и в кассе,
+  // и в накладной идёт по курсу; null или 0 — долларовой цены нет, товар обычный сомониевый
+  @IsOptional() @IsNumber() @Min(0) priceUsd?: number | null
   // Своя цена ОДНОЙ ШТУКИ (1.5.11): число — касса продаёт отдельные штуки по ней; null или
   // 0 — своей цены нет, штука стоит цена упаковки / штук в упаковке (common/piece.ts)
   @IsOptional() @IsNumber() @Min(0) piecePrice?: number | null
@@ -49,6 +52,9 @@ export class UpdateProductDto {
   // в минус выручку, прибыль и стоимость склада
   @IsOptional() @IsNumber() @Min(0) cost?: number
   @IsOptional() @IsNumber() @Min(0) price?: number
+  // Розничная цена В ДОЛЛАРАХ (1.8.37): больше нуля — товар продаётся за доллары и в кассе,
+  // и в накладной идёт по курсу; null или 0 — долларовой цены нет, товар обычный сомониевый
+  @IsOptional() @IsNumber() @Min(0) priceUsd?: number | null
   @IsOptional() @IsNumber() @Min(0) piecePrice?: number | null
   @IsOptional() @IsInt() @Min(0) stock?: number
   @IsOptional() @IsInt() @Min(0) minStock?: number

@@ -102,9 +102,17 @@ export function lineFromProduct(p, { disc = '' } = {}) {
     base: String(Number(p.cost) || ''),
     // Накладная в долларах: что вписали в валюте (пусто — вводили в сомони)
     usd: '',
+    // ── Валюта строки (1.8.37) ──
+    // 'usd' — эту строку ввели в долларах: цена поставщика (usd) и розничная (priceUsd)
+    // вписаны в долларах, а base и price рядом — пересчёт по курсу накладной. В одной
+    // накладной строки бывают разные: телефон по доллару, вода по сомони
+    cur: 'tjs',
+    priceUsd: '',
     disc: disc === '' || disc === null || disc === undefined ? '' : String(disc),
     price: String(Number(p.price) || ''),
     price0: Number(p.price) || 0,
+    // Цена в долларах, если товар уже продаётся по доллару
+    priceUsd0: Number(p.priceUsd) > 0 ? Number(p.priceUsd) : null,
     // Своя цена за 1 шт (1.5.11): что в карточке сейчас и что вписали в приходе
     piece: Number(p.piecePrice) > 0 ? String(Number(p.piecePrice)) : '',
     piece0: Number(p.piecePrice) > 0 ? Number(p.piecePrice) : null,
@@ -205,16 +213,32 @@ export function lineProblem(l) {
   return ''
 }
 
+// ── Цену продажи назначили в долларах (1.8.37) ──
+// Цена в долларах изменилась (или строку перевели в сомони у долларового товара) — цену
+// продажи надо отправить даже если в сомони вышло то же число: иначе сервер не узнает, что
+// товар стал долларовым (или перестал им быть) — он смотрит на priceUsd только у тех
+// строк, где цена продажи пришла.
+//
+// Поле долларовой цены ОСТАВИЛИ ПУСТЫМ — это «не трогали», а не «цены в долларах больше
+// нет»: иначе приход долларового товара, у которого цену не меняли (или где курс вписали
+// позже, чем переключили валюту), молча снял бы с товара долларовую цену — и на кассе он
+// ушёл бы по сомониевому снимку. Убрать долларовую цену можно другим, явным путём:
+// переключить строку в сомони и вписать цену в сомони
+export const usdPriceChanged = (l) => {
+  if (l.cur === 'usd' && String(l.priceUsd ?? '').trim() === '') return false
+  return kop(l.cur === 'usd' ? num(l.priceUsd) : 0) !== kop(l.priceUsd0 || 0)
+}
+
 // ── Строка для отправки ──
 // Штуки сверх целой упаковки перекладываются в упаковки: «1 уп + 25 шт» по 20 в
 // пачке уходит как 2 уп + 5 шт. Новую цену продажи шлём, только если её поменяли —
 // иначе приход затёр бы цену, которую за это время поправили в карточке. Упаковку строки
 // шлём всегда (так сервер прочтёт qty и pieces, даже если упаковку товара за это время
 // сменили), а packChanged — если её поменяли в этом приходе: карточка получит её (1.5.12)
-export function toItem(l) {
+export function toItem(l, rate) {
   const units = lineUnits(l)
   const upp = uppOf(l)
-  const price = num(l.price) > 0 && num(l.price) !== l.price0 ? kop(num(l.price)) : undefined
+  const price = num(l.price) > 0 && (num(l.price) !== l.price0 || usdPriceChanged(l)) ? kop(num(l.price)) : undefined
   // Своя цена штуки — тоже только если её поменяли (пусто — «своей нет», null)
   const piecePrice = pieceChanged(l) ? ownPiece(l) : undefined
   return {
@@ -229,6 +253,12 @@ export function toItem(l) {
     expiryDate: l.expiryDate || '',
     ...(price !== undefined ? { price } : {}),
     ...(piecePrice !== undefined ? { piecePrice } : {}),
+    // ── Валюта строки (1.8.37) ──
+    // Цену вводили в долларах: сервер (и касса без связи) по priceUsd делает товар
+    // долларовым — он будет продаваться по доллару. cost и price выше уже в сомони
+    ...(l.cur === 'usd' ? { currency: 'usd', rate: rateNum(rate), priceUsd: num(l.priceUsd) || 0 } : {}),
+    // priceUsd здесь — что вписали в поле. Пусто (0) вместе с неотправленной ценой продажи
+    // ничего не меняет: сервер смотрит на priceUsd только у строк, где цена продажи пришла
   }
 }
 

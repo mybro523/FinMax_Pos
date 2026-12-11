@@ -15,7 +15,7 @@ import { createCustomer, payDebt } from '../src/local/ops/customer.mjs'
 import { addDeferred, removeDeferred } from '../src/local/ops/deferred.mjs'
 import { createReturn } from '../src/local/ops/return.mjs'
 import { deleteReturn, deleteSale } from '../src/local/ops/docdelete.mjs'
-import { checkout } from '../src/local/ops/sale.mjs'
+import { checkout, DOLG_TOLKO_SOMONI, NUZHEN_KURS } from '../src/local/ops/sale.mjs'
 import { closeShift, openShift } from '../src/local/ops/shift.mjs'
 import { createWriteOff } from '../src/local/ops/writeoff.mjs'
 import { applySnapshot } from '../src/local/snapshot.mjs'
@@ -68,8 +68,9 @@ test('продажа: суммы, скидка, остаток в штуках, 
     ],
   )
   // Вид чека — как у сервера: те же поля в том же порядке
-  assert.deepEqual(Object.keys(sale), ['id', 'clientId', 'date', 'total', 'cost', 'profit', 'payment', 'payVia', 'customerId', 'shiftId', 'userId', 'items', 'customer', 'user'])
-  assert.deepEqual(Object.keys(sale.items[0]), ['id', 'saleId', 'productId', 'name', 'qty', 'pieces', 'unitsPerPack', 'unit', 'price', 'piecePrice', 'cost', 'discount'])
+  // totalUsd…paymentUsd — долларовая часть чека (1.8.37): у чека в сомони они нулевые
+  assert.deepEqual(Object.keys(sale), ['id', 'clientId', 'date', 'total', 'cost', 'profit', 'totalUsd', 'costUsd', 'profitUsd', 'rate', 'paymentUsd', 'payment', 'payVia', 'customerId', 'shiftId', 'userId', 'items', 'customer', 'user'])
+  assert.deepEqual(Object.keys(sale.items[0]), ['id', 'saleId', 'productId', 'name', 'qty', 'pieces', 'unitsPerPack', 'unit', 'currency', 'price', 'piecePrice', 'cost', 'discount'])
 
   assert.deepEqual(stockOf(db, 'par'), [7, 15])
   assert.deepEqual(stockOf(db, 'nur'), [3, 0])
@@ -134,6 +135,78 @@ test('продажа в долг: долг клиента растёт, чек �
   const cash = checkout(ctx(db), { payment: 'cash', customerId: 'ivan', items: [{ productId: 'nur', qty: 1 }] })
   assert.equal(cash.customerId, null)
   assert.equal(customersList(db)[0].debt, 160)
+})
+
+// ── Доллар в цене товара (1.8.37) ──
+// Товар с ценой в долларах уходит с кассы по доллару: у строки чека своя валюта, у чека —
+// два итога (сомони и доллары) и курс, по которому доллары взяли. Касса считает это сама,
+// без интернета, и теми же словами отказывает
+test('продажа по доллару: два итога, курс в чеке, себестоимость переведена по нему же', () => {
+  const telefon = product({ id: 'tel', name: 'Телефон', price: 1090, priceUsd: 100, cost: 545, stock: 3, unitsPerPack: 1 })
+  const db = pharmacy({ products: [telefon, product({ id: 'nur', name: 'Нурофен', price: 150, cost: 100, stock: 5 })] })
+  const sale = checkout(ctx(db), {
+    payment: 'cash',
+    paymentUsd: 'card',
+    rate: 10.9,
+    items: [
+      { productId: 'tel', qty: 1 },
+      { productId: 'nur', qty: 2 },
+    ],
+  })
+  // Сомониевая часть — только нурофен
+  assert.equal(sale.total, 300)
+  assert.equal(sale.cost, 200)
+  assert.equal(sale.profit, 100)
+  // Долларовая — телефон: $100; себестоимость 545 сомони — это $50 по курсу чека
+  assert.equal(sale.totalUsd, 100)
+  assert.equal(sale.costUsd, 50)
+  assert.equal(sale.profitUsd, 50)
+  assert.equal(sale.rate, 10.9)
+  assert.equal(sale.paymentUsd, 'card')
+  // У строки — своя валюта и своя цена; цены штуки у долларовой строки не бывает
+  assert.deepEqual(sale.items.map((i) => [i.name, i.currency, i.price, i.piecePrice]), [
+    ['Телефон', 'usd', 100, null],
+    ['Нурофен', '', 150, null],
+  ])
+  assert.deepEqual(stockOf(db, 'tel'), [2, 0])
+})
+
+test('продажа по доллару: без курса чек не проходит, и товар остаётся на месте', () => {
+  const telefon = product({ id: 'tel', name: 'Телефон', price: 1090, priceUsd: 100, cost: 545, stock: 3, unitsPerPack: 1 })
+  const db = pharmacy({ products: [telefon] })
+  refused(() => checkout(ctx(db), { payment: 'cash', items: [{ productId: 'tel', qty: 1 }] }), 400, NUZHEN_KURS)
+  refused(() => checkout(ctx(db), { payment: 'cash', rate: 0, items: [{ productId: 'tel', qty: 1 }] }), 400, NUZHEN_KURS)
+  assert.deepEqual(stockOf(db, 'tel'), [3, 0])
+  assert.equal(outbox(db).length, 0)
+})
+
+test('продажа по доллару: долларовую часть в долг не берут', () => {
+  const telefon = product({ id: 'tel', name: 'Телефон', price: 1090, priceUsd: 100, cost: 545, stock: 3, unitsPerPack: 1 })
+  const ivan = customer({ id: 'ivan', name: 'Иван', debt: 0 })
+  const db = pharmacy({ products: [telefon, product({ id: 'nur', name: 'Нурофен', price: 150, cost: 100, stock: 5 })], customers: [ivan] })
+  // Чек целиком в долларах: в долг записать нечего — долги ведутся в сомони
+  refused(
+    () => checkout(ctx(db), { payment: 'debt', customerId: 'ivan', rate: 10.9, items: [{ productId: 'tel', qty: 1 }] }),
+    400,
+    DOLG_TOLKO_SOMONI,
+  )
+  // Смешанный чек в долг: в долг уходит только сомониевая часть, за доллары платят сразу
+  const sale = checkout(ctx(db), {
+    payment: 'debt', customerId: 'ivan', paymentUsd: 'cash', rate: 10.9,
+    items: [{ productId: 'tel', qty: 1 }, { productId: 'nur', qty: 1 }],
+  })
+  assert.equal(sale.total, 150)
+  assert.equal(sale.totalUsd, 100)
+  assert.equal(customersList(db)[0].debt, 150, 'в долг — только сомони')
+})
+
+test('товар с нулевой ценой в долларах долларовым не становится: иначе он ушёл бы даром', () => {
+  const db = pharmacy({ products: [product({ id: 'nol', name: 'Ноль', price: 150, priceUsd: 0, cost: 100, stock: 5 })] })
+  // Курс не нужен — товар обычный, сомониевый
+  const sale = checkout(ctx(db), { payment: 'cash', items: [{ productId: 'nol', qty: 1 }] })
+  assert.equal(sale.total, 150)
+  assert.equal(sale.totalUsd, 0)
+  assert.equal(sale.items[0].currency, '')
 })
 
 test('продажа: отказы — теми же словами, что у сервера, и без следов в базе', () => {
@@ -683,7 +756,10 @@ test('смена: открытие, привязка чеков, итоги пр
   assert.deepEqual(Object.keys(closed), [
     'id', 'openedAt', 'closedAt', 'openingCash', 'countedCash', 'totalSales', 'salesCash', 'salesCard', 'salesDebt', 'debtPaid',
     'refundCash', 'refundTotal', 'refundCost', 'expenseCash', 'cashIn', 'cashOut', 'supplierCash', 'supplierRefund', 'salesTransfer', 'transferBy', 'profit',
-    'discount', 'count', 'expectedCash', 'difference', 'userId', 'user',
+    'discount', 'count', 'expectedCash', 'difference',
+    // Доллары смены (1.8.37): выручка и ящик с долларами — своими суммами
+    'salesUsd', 'salesCashUsd', 'salesCardUsd', 'salesTransferUsd', 'profitUsd', 'expectedCashUsd',
+    'userId', 'user',
   ])
   // Расходов из кассы за смену не было
   assert.equal(closed.expenseCash, 0)

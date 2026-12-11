@@ -20,6 +20,9 @@ import { skladPoTovaram, skladItogo } from '../lib/sklad'
 import { dayKey, lastNDayKeys, fmtShort, fmtDayMonth, startOfDay } from '../lib/time'
 import { expiringProducts } from '../lib/expiry'
 import { periodFinance } from '../lib/finance'
+// Доллар в цене товара (1.8.37): Панель ведётся в сомони — долларовая часть чека входит
+// в неё по курсу своего чека (как в отчётах), а в списке чеков стоит рядом, в долларах
+import { chekVSomoni, summaCheka, dollary, strokaVUsd } from '../lib/valyuta'
 import { LuTriangleAlert } from 'react-icons/lu'
 import { useT, translate as tr } from '../lib/i18n'
 import { useCan, getUser } from '../db/auth'
@@ -98,8 +101,9 @@ export default function Dashboard() {
     const salesToday = fin.revenue
     const profitToday = fin.profit
     const costToday = fin.cost
-    const todayByPay = { cash: 0, card: 0, transfer: 0, debt: 0 }
-    todayList.forEach((s) => { if (s.payment in todayByPay) todayByPay[s.payment] += s.total || 0 })
+    // Способы оплаты — из того же расчёта: долларовая часть ложится в свой способ
+    // (paymentUsd) в сомони по курсу чека, а не теряется
+    const todayByPay = { ...fin.byPay }
 
     const stockValue = products.reduce((s, p) => s + valueOf(p), 0)
     const stockCost = products.reduce((s, p) => s + stockCostOf(p), 0)
@@ -131,7 +135,7 @@ export default function Dashboard() {
     // показывал бы продажи, которых по факту не было.
     const keys = lastNDayKeys(10)
     const byDay = Object.fromEntries(keys.map((k) => [k, 0]))
-    safe.forEach((s) => { const k = dayKey(s.date); if (k in byDay) byDay[k] += s.total || 0 })
+    safe.forEach((s) => { const k = dayKey(s.date); if (k in byDay) byDay[k] += chekVSomoni(s) })
     returns.forEach((r) => { const k = dayKey(r.date); if (k in byDay) byDay[k] -= r.total || 0 })
     const chart = keys.map((k) => ({ key: k, day: fmtDayMonth(k + 'T12:00:00+05:00'), sum: byDay[k] }))
 
@@ -142,8 +146,9 @@ export default function Dashboard() {
       const units = lineUnits(i)
       top[i.name] = top[i.name] || { name: i.name, qty: 0, sum: 0 }
       top[i.name].qty += units
-      // Выручка — чистая (за вычетом скидки), как s.total
-      top[i.name].sum += Math.max(0, lineGross(i) - (i.discount || 0))
+      // Выручка — чистая (за вычетом скидки), как s.total; долларовая строка — по курсу чека
+      const net = Math.max(0, lineGross(i) - (i.discount || 0))
+      top[i.name].sum += strokaVUsd(i) ? net * (Number(s.rate) || 0) : net
     }))
     returns.forEach((r) => (r.items || []).forEach((i) => {
       const t = top[i.name]
@@ -176,6 +181,9 @@ export default function Dashboard() {
               <MC label={t('Продано на')} v={money(stats.fin.revenueGross)} />
               {stats.fin.refunds > 0 && <MC label={t('Возвраты')} v={'−' + money(stats.fin.refunds)} color="var(--danger)" />}
               <MC label={t('Выручка')} v={money(stats.salesToday)} />
+              {/* Сколько из выручки продано по доллару (1.8.37): сама выручка — в сомони,
+                  долларовая часть уже в ней, по курсу своего чека */}
+              {stats.fin.hasUsd && <MC label={t('Продано по доллару')} v={dollary(stats.fin.revenueUsd)} />}
               <MC label={t('Чеков')} v={stats.todayCount} />
               <MC label={t('Наличные')} v={money(stats.todayByPay.cash)} />
               <MC label={t('Карта')} v={money(stats.todayByPay.card)} />
@@ -304,7 +312,7 @@ export default function Dashboard() {
     }
     if (modal.type === 'day') {
       const list = sales.filter((s) => s && s.date && Array.isArray(s.items) && dayKey(s.date) === modal.key)
-      const sum = list.reduce((a, s) => a + (s.total || 0), 0)
+      const sum = list.reduce((a, s) => a + chekVSomoni(s), 0)
       return (
         <ChekiOkno
           title={`${t('Продажи за')} ${modal.label}`}
@@ -541,7 +549,7 @@ export default function Dashboard() {
     time: fmtShort(s.date),
     items: s.items.map((i) => i.name).join(', '),
     pay: t(PAYMENTS[s.payment]?.label || 'Наличные') + (s.payment === 'transfer' && s.payVia ? ` · ${s.payVia}` : ''),
-    sum: kop(s.total),
+    sum: chekVSomoni(s),
   }))
   const exListy = [
     {
@@ -703,7 +711,7 @@ export default function Dashboard() {
                 <tr key={s.id}>
                   <td data-label={t('Время')}>{fmtShort(s.date)}</td>
                   <td className="cell-main">{names.slice(0, 50)}{names.length > 50 ? '…' : ''} <span className="tag-cat">({s.items.reduce((a, i) => a + lineUnits(i), 0)} {t('шт')})</span></td>
-                  <td className="num" data-label={t('Сумма')}><b>{money(s.total)}</b></td>
+                  <td className="num" data-label={t('Сумма')}><b>{summaCheka(s, money)}</b></td>
                   <td data-label={t('Оплата')}><PayBadge type={s.payment} /></td>
                 </tr>
               )
