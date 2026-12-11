@@ -13,6 +13,7 @@ import { fmtDate } from '../lib/time'
 import { useT } from '../lib/i18n'
 import KameraKnopka from '../components/KameraKnopka'
 import { poiskZapros, tovarPodhodit } from '../lib/poisk'
+import { usePauza } from '../lib/pauza'
 import { useNavigate } from 'react-router-dom'
 import { getUser, useCan } from '../db/auth'
 import { useModul } from '../lib/useModul'
@@ -134,14 +135,23 @@ export default function Products({ raw = false }) {
     }
   }, [telefon])
 
-  // Поиск — по названию или штрихкоду, в том числе сканером (и маркировкой DataMatrix)
-  const z = useMemo(() => poiskZapros(q), [q])
-  const filtered = svoi.filter((p) => {
-    const okCat = cat === 'Все' || p.category === cat
-    const okQ = tovarPodhodit(z, p.name, p.barcode)
-    return okCat && okQ
-  })
-  const pg = usePagination(filtered, 10, q + '|' + cat)
+  // Поиск — по названию или штрихкоду, в том числе сканером (и маркировкой DataMatrix).
+  // Отбор идёт не на каждую букву, а когда человек договорил: по 11 000 товаров он
+  // заметен, а список после каждой буквы никому не нужен (1.8.35)
+  const qOtbor = usePauza(q)
+  const z = useMemo(() => poiskZapros(qOtbor), [qOtbor])
+  // Отбор помним: иначе он проходил по всем товарам заново на каждую перерисовку —
+  // в том числе на любое обновление данных с сервера, а не только на ввод (1.8.35)
+  const filtered = useMemo(
+    () =>
+      svoi.filter((p) => {
+        const okCat = cat === 'Все' || p.category === cat
+        const okQ = tovarPodhodit(z, p.name, p.barcode)
+        return okCat && okQ
+      }),
+    [svoi, cat, z],
+  )
+  const pg = usePagination(filtered, 10, qOtbor + '|' + cat)
 
   async function save() {
     const f = edit

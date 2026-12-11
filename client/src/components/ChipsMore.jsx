@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { LuChevronDown, LuChevronUp } from 'react-icons/lu'
 import { useT } from '../lib/i18n'
 
@@ -14,17 +14,36 @@ export default function ChipsMore({ className = '', children, ...rest }) {
   const ref = useRef(null)
   const [open, setOpen] = useState(false)
   const [over, setOver] = useState(false)
-  // Проверка после каждой отрисовки: кнопок могло стать больше или меньше, а высота ряда
-  // при этом не меняется (она ограничена двумя строками)
+  // ── Когда перемерять ряд ──
+  // Перемерять его после КАЖДОЙ отрисовки нельзя: чтение высоты заставляет браузер
+  // пересчитать разметку страницы здесь же, не дожидаясь удобного момента, а ряд этот
+  // стоит на экранах со списками в тысячи строк. Каждая буква, набранная в поиске,
+  // платила за такой пересчёт — и за нового наблюдателя взамен прежнего (1.8.35).
+  //
+  // Мерить надо, когда кнопок стало больше или меньше и когда ряд раскрыли или свернули:
+  // высота ряда ограничена двумя строками и сама по себе об этом не скажет. Ширина —
+  // забота наблюдателя: окно сузили, кнопки перенеслись.
+  const mereno = useRef({ n: -1, open: null })
+  const ro = useRef(null)
   useLayoutEffect(() => {
     const el = ref.current
-    if (!el) return undefined
-    const check = () => setOver(el.scrollHeight > el.clientHeight + 2)
+    if (!el) return
+    const check = () => {
+      const tesno = el.scrollHeight > el.clientHeight + 2
+      setOver((bylo) => (bylo === tesno ? bylo : tesno))
+    }
+    if (!ro.current && typeof ResizeObserver === 'function') {
+      ro.current = new ResizeObserver(check)
+      ro.current.observe(el)
+    }
+    if (mereno.current.n === el.childElementCount && mereno.current.open === open) return
+    mereno.current = { n: el.childElementCount, open }
     check()
-    const ro = typeof ResizeObserver === 'function' ? new ResizeObserver(check) : null
-    ro?.observe(el)
-    return () => ro?.disconnect()
   })
+  useEffect(() => () => {
+    ro.current?.disconnect()
+    ro.current = null
+  }, [])
   return (
     <>
       <div

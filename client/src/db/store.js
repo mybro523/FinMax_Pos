@@ -11,6 +11,8 @@ import { blockUpdate } from '../lib/version.js'
 import { edinica, isDivisible, isVesovoy, stockUnits, unitsText } from '../lib/units.js'
 import { translate } from '../lib/i18n.js'
 import { OFFLINE_KEYS, activeItems, applyOverlay, connectStore, kickOffline, startOffline, stripOverlay } from '../lib/offlineSales.js'
+import { poImeni, slitTovary } from './tovary.js'
+import { ochistit as ochistitTovary, prochitat as prochitatTovary, zapisat as zapisatTovary } from './tovaryDb.js'
 
 const EMPTY = []
 // «returns» и «writeoffs» — журналы возвратов и списаний. Они нужны, чтобы деньги
@@ -145,12 +147,43 @@ export function endMutate(keys) {
 }
 const isMutating = (key) => (mutating.get(key) || 0) > 0
 
+// ── Отметка, до которой товары уже получены (1.8.35) ──
+// Товары сервер досылает изменениями: сайт называет отметку прошлого ответа, сервер
+// отдаёт только то, что с тех пор изменилось. Отметка лежит рядом с кэшем товаров —
+// у каждого магазина своя. Пусто («0») — просим всё заново
+const CURSOR_KEY = () => lsKey('products') + '_cursor'
+let cursor = ''
+function readCursor() {
+  try {
+    cursor = localStorage.getItem(CURSOR_KEY()) || ''
+  } catch {
+    cursor = ''
+  }
+}
+function setCursor(v) {
+  cursor = String(v || '')
+  try {
+    if (cursor) localStorage.setItem(CURSOR_KEY(), cursor)
+    else localStorage.removeItem(CURSOR_KEY())
+  } catch {
+    /* приватный режим — просто будем спрашивать всё заново */
+  }
+}
+function forgetCursor() {
+  setCursor('')
+}
+
 // Восстановление кэша из localStorage — интерфейс появляется мгновенно
 let hydratedCode = null
 function hydrateFromDisk() {
   hydratedCode = currentCode()
   try {
     for (const k of COLLECTIONS) {
+      // Товары живут в IndexedDB (tovaryDb.js): в localStorage они не помещаются
+      if (k === 'products') {
+        localStorage.removeItem(lsKey(k)) // кэш прежних версий — он там больше не нужен
+        continue
+      }
       const raw = localStorage.getItem(lsKey(k))
       if (!raw) continue
       const arr = JSON.parse(raw)
@@ -165,6 +198,25 @@ function hydrateFromDisk() {
   }
 }
 hydrateFromDisk()
+readCursor()
+gidratTovary()
+
+// ── Товары с диска ──
+// Их хранилище (IndexedDB) отвечает не сразу, поэтому список появляется чуть позже
+// остальных — через доли секунды. Если сервер успел ответить раньше, с диска уже
+// ничего не берём: у нас данные свежее
+async function gidratTovary() {
+  const code = currentCode()
+  const dannye = await prochitatTovary(code)
+  if (!dannye || code !== currentCode() || loaded.has('products')) return
+  if (!dannye.rows.length) return
+  base.products = dannye.rows
+  cache.products = viewOf('products', dannye.rows)
+  hydrated.add('products')
+  if (dannye.cursor && !cursor) setCursor(dannye.cursor)
+  if (firstLoading.delete('products')) emit()
+  else emit()
+}
 
 // ── Вошли в магазин, не перезагружая страницу ──
 // Кэш читается с диска при открытии страницы — по магазину, который тогда был во вкладке.
@@ -178,11 +230,15 @@ export function rehydrateForShop() {
   loaded.clear()
   hydrated.clear()
   hydrateFromDisk()
+  readCursor()
+  gidratTovary()
   overlayRender()
   emit()
 }
 
 function persist(key) {
+  // Товары пишутся по одной карточке в IndexedDB — там, где приходят изменения
+  if (key === 'products') return
   try {
     // Чеки очереди в хранилище кэша не пишем: у них своё хранилище, а наложатся заново
     localStorage.setItem(lsKey(key), JSON.stringify(OVERLAY.has(key) ? (base[key] ?? cache[key]) : cache[key]))
@@ -251,12 +307,48 @@ export function fetchKey(key) {
   // что-то записали, ответ уже устарел и затирать им свежие данные нельзя
   const startedAt = epoch.get(key) || 0
 
+  // Товары забираем изменениями: называем отметку прошлого ответа, сервер досылает
+  // только то, что с тех пор изменилось (1.8.35). «0» — просим весь список
+  const tovary = key === 'products'
+  const adres = tovary ? `${pathOf(key)}?since=${encodeURIComponent(cursor || '0')}` : pathOf(key) + (QUERY[key] || '')
+
   const p = api
-    .get(pathOf(key) + (QUERY[key] || ''))
+    .get(adres)
     .then((data) => {
       setConn('ok')
       if ((epoch.get(key) || 0) !== startedAt) return // пока ответ летел, список изменили — выбрасываем
-      const list = Array.isArray(data) ? data : EMPTY
+      let list
+      if (tovary && data && !Array.isArray(data) && Array.isArray(data.upsert)) {
+        // Список сервера — без следов неотправленных чеков: их накладываем поверх ниже
+        const osnova = (OVERLAY.has(key) ? base[key] : cache[key]) || EMPTY
+        setCursor(data.cursor)
+        const nichego = !data.full && !data.upsert.length && !(data.remove || []).length
+        // Ничего не менялось — не трогаем ни список, ни диск, ни экраны. Это обычный
+        // случай: опрос идёт каждые восемь секунд, а товары меняются куда реже
+        if (nichego) {
+          if (!loaded.has(key)) {
+            loaded.add(key)
+            emit()
+          }
+          // Связь есть — чеки, проданные без неё, уходят на сервер
+          kickOffline()
+          return
+        }
+        // poryadok: 'name' — сервер отдал список по названию, и дальше мы сами держим
+        // этот порядок: раскладываем его своим сравнителем, чтобы новый товар вставал
+        // ровно туда, где его потом и ждут
+        list = data.full ? (data.poryadok === 'name' ? poImeni(data.upsert) : data.upsert) : slitTovary(osnova, data.upsert, data.remove)
+        // На диск — только изменившиеся карточки, а не весь магазин
+        zapisatTovary(currentCode(), { full: data.full, rows: list, upsert: data.upsert, remove: data.remove, cursor: data.cursor })
+      } else {
+        // Обычный раздел — и сервер прежней версии, который про отметку не знает
+        list = Array.isArray(data) ? data : EMPTY
+        // Сервер прежней версии: отметки нет, кладём список целиком
+        if (tovary) {
+          forgetCursor()
+          zapisatTovary(currentCode(), { full: true, rows: list, cursor: '' })
+        }
+      }
       if (OVERLAY.has(key)) base[key] = list
       cache[key] = viewOf(key, list)
       loaded.add(key)
@@ -310,6 +402,9 @@ function ensureLoaded(key) {
 export function resetStore({ keepShop = '' } = {}) {
   for (const k of COLLECTIONS) cache[k] = EMPTY
   for (const k of Object.keys(base)) delete base[k]
+  // Кэш товаров уходит — и отметка «до чего получено», и сами товары на диске
+  forgetCursor()
+  ochistitTovary()
   // Убираем кэш ВСЕХ магазинов, а не только текущего: этот сброс делается при выходе
   // и при смене того, кто работает, и оставлять после себя чужие данные незачем.
   // Заодно уходят остатки от прежних версий ключа.

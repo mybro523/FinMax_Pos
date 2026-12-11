@@ -4,7 +4,8 @@ import { PrismaService } from '../prisma/prisma.service'
 import { ensureBatch, expiryFrom, lockProducts, setUnits, syncProduct, totalUnits, uppOf } from '../common/stock'
 import { lockInventories } from '../common/counted'
 import { costFromBatches } from '../common/cost'
-import { TX } from '../common/tx'
+import { TX, TX_SNAPSHOT } from '../common/tx'
+import { mark, sinceOf } from '../sync/cursor'
 import { CreateProductDto, UpdateProductDto } from './dto'
 import { markCounted } from '../common/counted'
 import { PeriodQuery } from '../common/period'
@@ -25,6 +26,13 @@ export const PRODUCT_INCLUDE = { recipe: { orderBy: { ord: 'asc' as const }, sel
 export const PRODUCT_CARD_FIELDS = ['name', 'barcode', 'category', 'type', 'cost', 'price', 'piecePrice', 'minStock', 'unit', 'unitsPerPack', 'dosage', 'analogIds', 'image', 'forSale', 'recipeMode'] as const
 
 export const BARCODE_TAKEN = 'Товар с таким штрихкодом уже существует'
+
+// Отметка, до которой сайты магазина уже получили товары. Ключ начинается с «cursor:» —
+// такие отметки сбрасываются вместе с журналом изменений, если базу подняли из копии
+// (sync.service.ts, forgetIfRewound), и сайт заберёт всё заново
+const WEB_MARK = 'cursor:web'
+// Изменилось больше этого — отдаём список целиком: так меньше и запросов, и хлопот
+const MAX_CHANGED = 3000
 
 // Приводим срок годности к Date|null (пустое/битое -> null), нормализуем аналоги.
 // was — карточка до правки (при заведении её нет)
@@ -135,6 +143,63 @@ export class ProductsService {
 
   findAll() {
     return this.prisma.product.findMany({ orderBy: { name: 'asc' }, include: PRODUCT_INCLUDE })
+  }
+
+  // ── Товары: досылаем изменения, а не весь список (1.8.35) ──
+  // В магазине с 11 000 товаров список весит около четырёх мегабайт. Сайт забирал его
+  // целиком при каждом опросе — каждые восемь секунд, а при живом соединении ещё и на
+  // каждую продажу (у товара меняется остаток). Страница захлёбывалась, а связь — тем
+  // более там, где интернет небыстрый.
+  //
+  // Теперь сайт называет отметку прошлого ответа, и сервер досылает только то, что с
+  // тех пор изменилось, — тем же журналом изменений, которым живут кассы Windows
+  // (sync/cursor.ts, таблица ChangeLog). Отметка не названа, она старше подчищенного
+  // журнала или сервер её не выдавал — отдаём весь список, как раньше.
+  async changedSince(asked?: string | null) {
+    const snap = await this.prisma.$transaction(async (tx) => {
+      // Все транзакции меньше этого номера завершены и видны. Что завершится позже,
+      // сайт заберёт следующим запросом
+      const [{ horizon }] = await tx.$queryRaw<{ horizon: bigint }[]>`SELECT txid_snapshot_xmin(txid_current_snapshot()) AS horizon`
+      const meta = new Map((await tx.syncMeta.findMany({ where: { key: { in: ['prunedTxid', WEB_MARK] } } })).map((m) => [m.key, m.value]))
+      const since = sinceOf({
+        asked: mark(asked),
+        askedW: null,
+        pruned: BigInt(meta.get('prunedTxid') || '0'),
+        horizon,
+        // Самая поздняя отметка, выданная сайтам этого магазина
+        given: mark(meta.get(WEB_MARK)),
+      })
+      const vsyo = async () => ({
+        full: true,
+        upsert: await tx.product.findMany({ orderBy: { name: 'asc' }, include: PRODUCT_INCLUDE }),
+        remove: [] as string[],
+      })
+      if (since === null) return { cursor: horizon, ...(await vsyo()) }
+      const ids = (
+        await tx.$queryRaw<{ rowId: string }[]>`
+          SELECT DISTINCT "rowId" FROM "ChangeLog" WHERE "tbl" = 'Product' AND "txid" >= ${since}`
+      ).map((r) => r.rowId)
+      // Изменилась едва ли не вся база (загрузили прайс из Excel) — проще отдать всё
+      if (ids.length > MAX_CHANGED) return { cursor: horizon, ...(await vsyo()) }
+      const upsert = ids.length
+        ? await tx.product.findMany({ where: { id: { in: ids } }, orderBy: { name: 'asc' }, include: PRODUCT_INCLUDE })
+        : []
+      const est = new Set(upsert.map((p) => p.id))
+      return { cursor: horizon, full: false, upsert, remove: ids.filter((id) => !est.has(id)) }
+    }, TX_SNAPSHOT)
+
+    // Запоминаем, до какой отметки сайты уже получили. Не записалось — следующий
+    // запрос просто будет полным
+    const cursor = snap.cursor.toString()
+    try {
+      await this.prisma.syncMeta.upsert({ where: { key: WEB_MARK }, update: { value: cursor }, create: { key: WEB_MARK, value: cursor } })
+    } catch {
+      /* отметка не записалась — ответ всё равно верный */
+    }
+    // poryadok — по чему список упорядочен. Сайт вкладывает присланные изменения в тот,
+    // что у него уже есть, и новый товар ставит на своё место сам: без этого он не знал
+    // бы, куда именно, и порядок понемногу расходился бы с нашим
+    return { full: snap.full, cursor, poryadok: 'name', upsert: snap.upsert, remove: snap.remove }
   }
 
   findByBarcode(barcode: string) {

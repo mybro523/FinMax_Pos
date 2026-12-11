@@ -4,7 +4,7 @@
 // не то: чек вместо отчёта, отчёт вместо чека.
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { activeDoc, closePechat, cssString, hasPreview, onPechat, pdfName, pechat, pechatState, pechatTicket, printTitle } from '../src/lib/pechat.js'
+import { activeDoc, closePechat, cssString, derzhatList, hasPreview, listNuzhen, onList, onPechat, pdfName, pechat, pechatState, pechatTicket, printTitle, vzyatList } from '../src/lib/pechat.js'
 
 const withPreview = { print: { preview: () => {} } }
 
@@ -99,4 +99,40 @@ test('имя PDF: название документа и дата, без зна
   assert.equal(pdfName('Этикетки — Нурофен 200мг/№10', day), 'Этикетки — Нурофен 200мг №10 2026-10-18.pdf')
   assert.equal(pdfName('', day), 'FinMax POS 2026-10-18.pdf')
   assert.equal(pdfName('a:b*c?"d<e>f|g', day), 'a b c d e f g 2026-10-18.pdf')
+})
+
+// ── Лист раздела рисуется только на время печати (1.8.35) ──
+// Лист несёт ВСЕ строки раздела. Пока он висел в документе всегда, на 11 000 товаров
+// каждая буква в поиске перерисовывала десятки тысяч клеток — одно нажатие стоило
+// почти две секунды. Ошибка здесь — человек нажал «Печать», а лист не нарисовался
+// и на бумагу ушла пустота
+test('лист просят на время печати: взяли — нужен, отпустили — нет', () => {
+  const bylo = []
+  const off = onList(() => bylo.push(listNuzhen()))
+  assert.equal(listNuzhen(), false, 'лист нужен, когда никто не печатает')
+  const otpustit = vzyatList()
+  assert.equal(listNuzhen(), true)
+  otpustit()
+  assert.equal(listNuzhen(), false)
+  // Отпускать можно сколько угодно раз — счётчик в минус не уходит
+  otpustit()
+  assert.equal(listNuzhen(), false)
+  assert.deepEqual(bylo, [true, false], 'о листе сообщили не тем, чем надо')
+  off()
+})
+
+test('берут двое — кнопка «Печать» и Ctrl+P: лист держится, пока не отпустят оба', () => {
+  const a = vzyatList()
+  const b = vzyatList()
+  a()
+  assert.equal(listNuzhen(), true, 'лист убрали, пока второй ещё печатает')
+  b()
+  assert.equal(listNuzhen(), false)
+})
+
+test('экран печати программы закрыли — лист отпущен', () => {
+  derzhatList(vzyatList())
+  assert.equal(listNuzhen(), true)
+  closePechat()
+  assert.equal(listNuzhen(), false, 'лист остался висеть после закрытия экрана печати')
 })

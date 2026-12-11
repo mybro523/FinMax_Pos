@@ -17,7 +17,7 @@ import { listActivity } from './activity.mjs'
 import { undoActivity } from './ops/activityundo.mjs'
 import { deleteReturn, deleteSale } from './ops/docdelete.mjs'
 import { cleanModulesOff } from './moduli.mjs'
-import { categoriesList, productTypesList, customersList, deferredList, productByBarcode, productsList, productView1 } from './catalog.mjs'
+import { categoriesList, productTypesList, customersList, deferredList, productByBarcode, productsList, productsSince, productView1 } from './catalog.mjs'
 import { forbidden, notFound, q } from './db.mjs'
 import { listDocs, listShifts, liveDoc, WINDOW_DAYS } from './docs.mjs'
 import { createArrival } from './ops/arrival.mjs'
@@ -140,7 +140,8 @@ const canArrive = (ctx) => {
 
 // Что и как отвечаем. Путь — уже без /api и без строки запроса
 const ROUTES = [
-  ['GET', /^\/products$/, (ctx) => productsList(ctx.db, ctx.now)],
+  // since — отметка прошлого ответа: сайт и окно просят только изменения (1.8.35)
+  ['GET', /^\/products$/, (ctx) => (ctx.query?.since ? productsSince(ctx.db, ctx.now, String(ctx.query.since)) : productsList(ctx.db, ctx.now))],
   [
     'GET',
     /^\/products\/barcode\/([^/]+)$/,

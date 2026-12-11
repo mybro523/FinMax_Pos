@@ -25,7 +25,49 @@ export function onPechat(cb) {
 }
 export function closePechat() {
   current = null
+  const otpustit = derzhim
+  derzhim = null
+  otpustit?.()
   emit()
+}
+
+// ── Лист раздела рисуется только на время печати (1.8.35) ──
+// Лист несёт ВСЕ строки раздела, а не видимую их часть. Пока он висел в документе
+// всегда, на 11 000 товаров это были десятки тысяч клеток, и каждая буква в поиске
+// перерисовывала их заново — одно нажатие стоило почти две секунды. Теперь лист
+// появляется, когда печатают, и уходит, когда напечатали.
+//
+// Берут его двое: кнопка «Печать» в разделе и сам браузер, когда человек нажал Ctrl+P
+// (components/PrintDoc.jsx, PrintPageStyle). Отпускают — когда печать закончилась или
+// закрылся экран печати программы. Счётчик, а не флажок: взять могут оба сразу.
+let listov = 0
+const listSubs = new Set()
+const emitList = () => listSubs.forEach((f) => f())
+
+export const listNuzhen = () => listov > 0
+export function onList(cb) {
+  listSubs.add(cb)
+  return () => listSubs.delete(cb)
+}
+
+// Просит нарисовать лист. Возвращает «отпустить» — звать можно сколько угодно раз
+export function vzyatList() {
+  listov++
+  emitList()
+  let otpushen = false
+  return () => {
+    if (otpushen) return
+    otpushen = true
+    listov = Math.max(0, listov - 1)
+    emitList()
+  }
+}
+
+// Лист держится, пока открыт экран печати программы: закрыли его — отпускаем
+let derzhim = null
+export function derzhatList(otpustit) {
+  derzhim?.()
+  derzhim = typeof otpustit === 'function' ? otpustit : null
 }
 
 // Есть ли у программы свой экран печати. На сайте его нет; в программе прежней

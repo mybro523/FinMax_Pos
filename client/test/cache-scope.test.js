@@ -53,15 +53,27 @@ test('чужой кэш не подхватывается при загрузк�
 })
 
 test('свой кэш сохраняется под ключом с кодом магазина', () => {
-  setCollection('products', [{ id: 'moy', name: 'Свой товар' }])
+  setCollection('sales', [{ id: 'moy', date: '2026-12-11T10:00:00.000Z' }])
   const keys = localStorage._keys()
-  assert.ok(keys.includes('apteka_cache_v3_shifo_products'), `нет ключа своего магазина: ${keys.join(', ')}`)
+  assert.ok(keys.includes('apteka_cache_v3_shifo_sales'), `нет ключа своего магазина: ${keys.join(', ')}`)
   // Чужой ключ при этом не тронут — мы в него не пишем
   assert.equal(
     localStorage.getItem('apteka_cache_v3_salom_products'),
     JSON.stringify([{ id: 'chuzhoy', name: 'Товар соседей' }]),
     'запись в свой кэш задела чужой',
   )
+})
+
+// ── Товары в хранилище браузера больше не лежат (1.8.35) ──
+// 11 000 товаров — это четыре мегабайта, а в localStorage помещается около пяти на
+// весь сайт: ещё пара тысяч, и запись срывалась бы молча. Товары переехали в IndexedDB
+// (db/tovaryDb.js), и здесь их ключа быть не должно — ни своего, ни от прежних версий
+test('товары в localStorage не пишутся: им там тесно', () => {
+  setCollection('products', [{ id: 'moy', name: 'Свой товар' }])
+  const keys = localStorage._keys()
+  assert.ok(!keys.includes('apteka_cache_v3_shifo_products'), `товары снова пишутся в localStorage: ${keys.join(', ')}`)
+  // И на экране они при этом есть — хранилище другое, а список прежний
+  assert.deepEqual(db.get('products'), [{ id: 'moy', name: 'Свой товар' }])
 })
 
 test('сброс убирает кэш всех магазинов, а не только своего', () => {

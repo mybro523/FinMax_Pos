@@ -3,7 +3,7 @@ import React from 'react'
 import ReactDOM from 'react-dom/client'
 import { BrowserRouter, HashRouter } from 'react-router-dom'
 import App from './App.jsx'
-import { unlockAudio } from './lib/sound'
+import { pregretAudio, unlockAudio } from './lib/sound'
 import { startVersionWatch } from './lib/version'
 import { registerServiceWorker } from './lib/swRegister'
 import './lib/theme' // применяет сохранённую тему (светлая/тёмная) при старте
@@ -26,6 +26,11 @@ function unlockOnce() {
   events.forEach((e) => window.removeEventListener(e, unlockOnce))
 }
 events.forEach((e) => window.addEventListener(e, unlockOnce))
+
+// Звуковой движок заводим в свободную минуту, а не на первом нажатии клавиши: иначе
+// первая же набранная буква подвисала на треть секунды (lib/sound.js)
+if (typeof window.requestIdleCallback === 'function') window.requestIdleCallback(pregretAudio, { timeout: 4000 })
+else setTimeout(pregretAudio, 1500)
 
 // ── Адреса разделов ──
 // На сайте раздел — это настоящий адрес: /pos, /products. Его можно открыть

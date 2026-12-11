@@ -1,9 +1,24 @@
 import { useState } from 'react'
+import { flushSync } from 'react-dom'
 import { LuFileSpreadsheet, LuPrinter } from 'react-icons/lu'
 import { useToast } from './ui'
 import PrintDoc, { PrintFoot, PrintHead } from './PrintDoc'
 import { useT } from '../lib/i18n'
-import { pechat } from '../lib/pechat'
+import { derzhatList, pechat, vzyatList } from '../lib/pechat'
+
+// ── Нажали «Печать» ──
+// Лист раздела рисуется только на время печати (1.8.35): просим нарисовать его прямо
+// сейчас — flushSync, чтобы он оказался в документе до печати, — и печатаем.
+// На сайте окно печати браузера закрывается само, и лист сразу отпускаем; в программе
+// открыт её экран печати, и лист держится, пока экран не закроют
+function pechatatList() {
+  let otpustit = null
+  flushSync(() => {
+    otpustit = vzyatList()
+  })
+  if (pechat({ kind: 'sheet' }) === 'preview') derzhatList(otpustit)
+  else otpustit()
+}
 
 // ── Кнопки «Экспорт Excel» и «Печать» для шапки раздела ──
 // Excel собирает страница (onExcel) — библиотека подгружается по клику.
@@ -34,7 +49,7 @@ export default function ExportPechat({ onExcel }) {
       >
         <span className="ic"><LuFileSpreadsheet size={16} /></span> <span className="btn-text">{busy ? t('Готовим…') : t('Экспорт Excel')}</span>
       </button>
-      <button className="btn ghost" data-tour="export.print" onClick={() => pechat({ kind: 'sheet' })} title={t('Печать')} aria-label={t('Печать')}>
+      <button className="btn ghost" data-tour="export.print" onClick={pechatatList} title={t('Печать')} aria-label={t('Печать')}>
         <span className="ic"><LuPrinter size={16} /></span> <span className="btn-text">{t('Печать')}</span>
       </button>
     </>

@@ -57,6 +57,11 @@ globalThis.fetch = async (url, opts = {}) => {
 
 const settle = (ms = 0) => new Promise((r) => setTimeout(r, ms))
 
+// Товары хранятся в IndexedDB (1.8.35) — в проверках подставляем память
+const tovaryDb = await import('../src/db/tovaryDb.js')
+const tovaryHranilishe = tovaryDb.memoryStorage()
+tovaryDb.setTovaryStorage(tovaryHranilishe)
+
 const store = await import('../src/db/store.js')
 const off = await import('../src/lib/offlineSales.js')
 const ops = await import('../src/db/ops.js')
@@ -196,7 +201,8 @@ test('касса без связи: чек сразу в очередь, ост�
   assert.equal(stockOf('p3'), before - 4)
   assert.equal(db.get('customers').find((c) => c.id === 'c1').debt, 112)
   // В хранилище кэша — данные сервера, без чека очереди (иначе после перезагрузки остаток уменьшился бы дважды)
-  const persisted = JSON.parse(ls.get('apteka_cache_v3_demo_products'))
+  await settle(0)
+  const persisted = await tovaryHranilishe.all()
   const p3 = persisted.find((p) => p.id === 'p3')
   assert.equal(p3.stock, 40)
 })

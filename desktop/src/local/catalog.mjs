@@ -81,6 +81,22 @@ export function productsList(db, now) {
   return q(db, 'SELECT * FROM products ORDER BY ord, name').all().map((r) => productView(r, units.get(r.id), recipes.get(r.id)))
 }
 
+// ── Товары: отдаём изменения, а не весь список (1.8.35) ──
+// Список в магазине с 11 000 товаров — это несколько мегабайт, а окно спрашивает его
+// каждые восемь секунд. Пересобирать и пересылать их, когда ничего не менялось, — пустая
+// работа, на которой окно и подтормаживало.
+//
+// Считать изменения по каждому товару здесь незачем: база своя, под рукой. Спрашиваем
+// у неё, сколько строк вообще менялось с тех пор, как программу открыли (total_changes()
+// — счёт самого SQLite). Столько же, сколько в прошлый раз, — значит, не менялось
+// ничего, и отвечаем пустым списком изменений. Сдвинулся счёт — отдаём список целиком.
+// Счёт считает и чужие таблицы: продажа сдвинет его, но продажа и остаток товара меняет.
+export function productsSince(db, now, since) {
+  const schyot = String(q(db, 'SELECT total_changes() AS n').get()?.n ?? '')
+  if (since && since === schyot) return { full: false, cursor: schyot, upsert: [], remove: [] }
+  return { full: true, cursor: schyot, upsert: productsList(db, now), remove: [] }
+}
+
 export function productView1(db, row, now) {
   return productView(row, unitsOf(db, row.id, now), recipeOf(db, row.id))
 }

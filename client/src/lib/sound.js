@@ -4,14 +4,33 @@
 let ctx
 let unlocked = false
 
-function ac() {
-  if (!ctx) {
-    const AC = window.AudioContext || window.webkitAudioContext
-    if (!AC) return null
-    ctx = new AC()
-  }
-  if (ctx.state === 'suspended') ctx.resume()
+function sozdat() {
+  if (ctx) return ctx
+  const AC = window.AudioContext || window.webkitAudioContext
+  if (!AC) return null
+  ctx = new AC()
   return ctx
+}
+
+function ac() {
+  const c = sozdat()
+  if (!c) return null
+  if (c.state === 'suspended') c.resume()
+  return c
+}
+
+// ── Звуковой движок заводится заранее (1.8.35) ──
+// Завести его стоит около трети секунды. Пока это делалось на первом нажатии клавиши,
+// ровно на столько подвисала первая же буква, набранная в поиске или на кассе, — и на
+// слабом компьютере магазина это было особенно заметно. Теперь движок заводится в
+// свободную минуту после загрузки, а на жест человека остаётся только разблокировка:
+// она мгновенная. Звук при этом молчит, пока его не попросят, — движок стоит на паузе
+export function pregretAudio() {
+  try {
+    sozdat()
+  } catch {
+    /* звука не будет — работать это не мешает */
+  }
 }
 
 // Разблокировка звука — вызывать из обработчика пользовательского жеста

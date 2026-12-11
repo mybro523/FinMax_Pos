@@ -1,9 +1,10 @@
-import { useEffect } from 'react'
+import { useEffect, useSyncExternalStore } from 'react'
 import { createPortal } from 'react-dom'
+import { flushSync } from 'react-dom'
 import { getUser, useAuth } from '../db/auth'
 import { fmtDateTime } from '../lib/time'
 import { translate as tr } from '../lib/i18n'
-import { activeDoc, cssString, printTitle } from '../lib/pechat'
+import { activeDoc, cssString, listNuzhen, onList, printTitle, vzyatList } from '../lib/pechat'
 import { useShopLogo } from '../lib/logo'
 
 // ── Печатный слой ──
@@ -34,9 +35,17 @@ export function printRoot() {
 // sticker (наклейки на принтере этикеток — страница размера наклейки, components/Nakleyka.jsx).
 // От вида зависят поля страницы и номера страниц.
 // title — название документа: экран печати пишет его в заголовке и в имени PDF
+// Листы раздела (sheet) и «Отчёт о прибылях и убытках» (opu) несут ВСЕ строки — тысячи.
+// Их рисуем только на время печати (lib/pechat.js): иначе каждая буква в поиске
+// перерисовывала бы весь лист. Чек, этикетки и наклейки малы и живут в своём окне,
+// пока оно открыто, — их не трогаем
+const PO_TREBOVANIYU = new Set(['sheet', 'opu'])
+
 export default function PrintDoc({ prio = 1, kind = 'sheet', title = '', children }) {
+  const nuzhen = useSyncExternalStore(onList, listNuzhen, () => false)
   const host = printRoot()
   if (!host) return null
+  if (PO_TREBOVANIYU.has(kind) && !nuzhen) return null
   return createPortal(
     <div className={'print-doc pd-' + kind} data-prio={prio} data-title={title}>
       {children}
@@ -115,13 +124,21 @@ export function PrintPageStyle() {
   useEffect(() => {
     if (typeof window === 'undefined') return undefined
     let saved = null
+    // Лист раздела рисуется только на время печати. Ctrl+P мимо кнопки «Печать» —
+    // тоже печать: берём лист прямо здесь и сразу, чтобы он успел попасть в документ
+    // до того, как браузер снимет с него страницу
+    let otpustit = null
     const before = () => {
+      if (!otpustit) flushSync(() => { otpustit = vzyatList() })
       const want = printTitle(activeDoc(printRoot())?.getAttribute('data-title') || '', shop)
       if (!want || saved !== null) return
       saved = document.title
       document.title = want
     }
     const after = () => {
+      const v = otpustit
+      otpustit = null
+      v?.()
       if (saved === null) return
       document.title = saved
       saved = null

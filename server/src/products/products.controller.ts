@@ -19,9 +19,12 @@ import { CreateProductDto, MergeProductDto, UpdateProductDto } from './dto'
 export class ProductsController {
   constructor(private readonly products: ProductsService) {}
 
+  // since — отметка прошлого ответа. Названа: отдаём только изменения с тех пор
+  // ({ full, cursor, upsert, remove }). Не названа: весь список, как раньше, — так
+  // отвечаем программам прежних версий и первому запросу сайта
   @Get()
-  findAll() {
-    return this.products.findAll()
+  findAll(@Query('since') since?: string) {
+    return since ? this.products.changedSince(since) : this.products.findAll()
   }
 
   @Get('barcode/:code')
