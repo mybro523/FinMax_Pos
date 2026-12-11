@@ -299,6 +299,13 @@ export function parseArrival(p: any, now?: number) {
       packChanged: i.packChanged === true,
       // Прежние цены были за прежнюю упаковку — перевести на новую (applyPackChanges)
       packScale: i.packScale === true,
+      // ── Товар, который делают сами (1.8.36) ──
+      // Касса сама списала сырьё по техкарте и прислала выпуск своей операцией — она
+      // же положит готовое на полку. Здесь такая строка остаётся только в документе.
+      // Смотрим именно на пометку кассы, а не на нынешнюю карточку: техкарту могли поменять,
+      // пока касса была без связи, и тогда товар лёг бы на полку дважды или ни разу.
+      // Кассы до 1.8.36 пометки не шлют — у них приход работает как раньше
+      svoy: i.svoy === true,
     }
     if (row.qty <= 0 && row.pieces <= 0) throw new Reject('Пустая позиция прихода')
     return row
@@ -354,6 +361,9 @@ export function parseProduction(p: any, now?: number) {
   const m = obj(p, 'выпуск продукции')
   return {
     id: id(m.id ?? m.clientId, 'выпуск продукции'),
+    // Ключ повтора (1.8.36): у выпуска, сделанного приходом, он вяжет его с приходом.
+    // Кассы до 1.8.36 присылали тут свой же id — для них ничего не меняется
+    clientId: m.clientId === undefined || m.clientId === null || m.clientId === '' ? null : id(m.clientId, 'выпуск продукции'),
     date: m.date === undefined || m.date === null || m.date === '' ? undefined : when(m.date, 'выпуск продукции', now),
     productId: id(m.productId, 'товар'),
     units: int(m.units, 'сколько выпустить', 1, MAX_UNITS),

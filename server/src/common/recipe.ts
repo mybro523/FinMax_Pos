@@ -67,6 +67,23 @@ export async function loadSaleRecipes(tx: Tx, productIds: string[]) {
   return map
 }
 
+// ── Товары, которые делают сами (1.8.36) ──
+// Техкарта плюс признак 'production': такой товар делают заранее, и сырьё по техкарте
+// списывается тогда, когда его оприходовали: приход торта и есть его выпуск. До 1.8.36
+// для этого была отдельная накладная «Выпуск продукции» — владелец попросил её убрать:
+// два документа на одно событие сложнее, чем один.
+//
+// Отдаёт состав ТОЛЬКО таких товаров: у собираемого в чеке ('sale') своего остатка нет,
+// и сырьё ему списывает продажа — приход его трогать не должен
+export async function loadMadeAheadRecipes(tx: Tx, productIds: string[]) {
+  const map = await loadRecipes(tx, productIds)
+  if (!map.size) return map
+  const rows = await tx.product.findMany({ where: { id: { in: [...map.keys()] } }, select: { id: true, recipeMode: true } })
+  const svoi = new Set(rows.filter((r) => r.recipeMode === 'production').map((r) => r.id))
+  for (const id of [...map.keys()]) if (!svoi.has(id)) map.delete(id)
+  return map
+}
+
 // Состав нескольких товаров сразу: productId -> [{ ingredientId, units }]
 export async function loadRecipes(tx: Tx, productIds: string[]): Promise<Map<string, { ingredientId: string; units: number }[]>> {
   const map = new Map<string, { ingredientId: string; units: number }[]>()

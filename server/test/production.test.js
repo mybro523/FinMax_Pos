@@ -357,7 +357,9 @@ test('права выпуска: есть в списке, готовые рол
   for (const perm of ['production.view', 'production.create', 'production.delete']) {
     assert.ok(ALL_PERMISSIONS.includes(perm), `право ${perm} должно быть в общем списке`)
   }
-  assert.deepEqual(OP_PERMISSIONS.production, ['production.create'])
+  // С 1.8.36 выпуск — часть прихода: права прихода тоже достаточно, иначе касса списала
+  // бы сырьё у себя, а сервер отверг бы выпуск (см. prihod-svoy-tovar.test.js)
+  assert.deepEqual(OP_PERMISSIONS.production, ['production.create', 'arrivals.create'])
   assert.deepEqual(OP_PERMISSIONS['production.delete'], ['production.delete'])
   // Готовые роли: заведующий выпускает, наблюдатель только смотрит
   const zav = ROLE_PRESETS.find((r) => r.name === 'Заведующий')

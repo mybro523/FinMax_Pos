@@ -3,14 +3,14 @@ import {
   LuBanknote, LuCreditCard, LuClock, LuCalculator, LuTrash2, LuScanLine, LuPackagePlus, LuEraser,
   LuPlus, LuCheck, LuListChecks, LuReceipt, LuSearch, LuRotateCcw, LuStore, LuWarehouse, LuDollarSign,
 } from 'react-icons/lu'
-import { useToast, useDialog } from '../../components/ui'
+import { Modal, useToast, useDialog } from '../../components/ui'
 import { useTelefon } from '../../components/StickyBar'
 import NumberInput from '../../components/NumberInput'
 import { productPayload, emptyProduct } from '../../components/ProductForm'
 import RecipeEditor from '../../components/RecipeEditor'
 import ProductExtras from '../../components/ProductExtras'
 import { useCashSources, sourceName } from '../../components/SupplierMoney'
-import { db, money, stockText } from '../../db/store'
+import { db, money, stockText, useCollectionIf } from '../../db/store'
 import { receiveArrival } from '../../db/ops'
 import { useCan } from '../../db/auth'
 import { useModul } from '../../lib/useModul'
@@ -18,7 +18,9 @@ import { useT, translate as tr } from '../../lib/i18n'
 import KameraKnopka from '../../components/KameraKnopka'
 import { normalizeScan, canonBarcode } from '../../lib/scan'
 import { beepOk, beepError } from '../../lib/sound'
-import { isVesovoy, EDINICY, uppOf, gramsOfKg } from '../../lib/units'
+import { isVesovoy, EDINICY, uppOf, gramsOfKg, unitsText, edinica } from '../../lib/units'
+import { isComposite, madeAhead, recipeModeFor, recipeQtyText } from '../../lib/recipe'
+import { daysToExpiry } from '../../lib/expiry'
 import { AddCategoryBtn } from '../../components/CategorySelect'
 import { generateEan13, isInternalBarcode } from '../../lib/barcode'
 import { useCategories, categoryOptions, categoryNames } from '../../lib/categories'
@@ -118,10 +120,24 @@ export default function NewArrival({ products, suppliers, onSaved, raw = false, 
   // (выбранного или правимой строки) — читаем из карточки и переключаем сразу
   const rawProd = chosen || (editing ? vseTovary.find((p) => p.id === editing.productId) || null : null)
   const isRaw = raw || (nov ? !!form.novRaw : rawProd ? rawProd.forSale === false : false)
+  // Товар с техкартой, выбранный в форме (1.8.36): торт делают заранее, и его
+  // приход списывает сырьё по техкарте — её надо видеть тут же, в форме
+  const tovarSTehkartoy = rawProd && isComposite(rawProd) ? rawProd : null
+  // Торт делают сами: цену поставщика у него не спрашиваем — себестоимость считается по
+  // снятому сырью, а в сумму накладной такая строка не идёт вовсе (1.8.36)
+  const svoyTovar = rawOn && !raw && !!tovarSTehkartoy && madeAhead(tovarSTehkartoy)
+  // То же самое у нового товара: в форме заполнили техкарту и выбрали «делается заранее»
+  const svoyNovForm =
+    nov && rawOn && !raw && form.recipeMode === 'production' && (Array.isArray(form.recipe) ? form.recipe : []).some((r) => Number(r.units) > 0)
+  // Цена поставщика такому товару не нужна — она считается по снятому сырью
+  const cenaPoSyriu = svoyTovar || svoyNovForm
   const canRaw = nov ? can('products.create') : !!rawProd && can('products.edit')
   // Новый товар с составом — составной (1.8.10): своего остатка/закупки у него нет,
   // поэтому поля про количество, цену поставщика, скидку, срок и упаковку не нужны
-  const novComposite = nov && rawOn && !raw && (Array.isArray(form.recipe) ? form.recipe : []).some((r) => Number(r.units) > 0)
+  // Собираемый в чеке новый составной товар: ни остатка, ни закупки у него нет — поля прячем.
+  // У того, который делают заранее (1.8.36), остаток свой — количество спросить надо
+  const novComposite =
+    nov && rawOn && !raw && form.recipeMode !== 'production' && (Array.isArray(form.recipe) ? form.recipe : []).some((r) => Number(r.units) > 0)
   const novLine = nov
     ? {
         ...lineFromProduct({ id: null, name: String(form.q || '').trim(), barcode: String(form.code || '').trim(), category: form.novCat || '', unit: novUnit, unitsPerPack: novUpp }),
@@ -323,9 +339,12 @@ export default function NewArrival({ products, suppliers, onSaved, raw = false, 
       return focusScan()
     }
     if (nov) return commitNew()
-    const problem = lineProblem(draft)
+    // У своего товара цены поставщика нет — в строке стоит ноль, а себестоимость
+    // посчитает сервер (или касса без связи) по снятым партиям сырья (1.8.36)
+    const draftLine = svoyTovar ? { ...draft, base: '0', usd: '', disc: '' } : draft
+    const problem = lineProblem(draftLine)
     if (problem) return toast(`«${draft.name}»: ${tr(problem)}`, 'err')
-    const l = { ...draft, mk: null }
+    const l = { ...draftLine, mk: null }
     setPrihod((x) => ({
       lines: x.form.editKey ? x.lines.map((y) => (y.key === x.form.editKey ? l : y)) : [...x.lines, l],
       form: { ...blankForm(), disc: x.discAll ? x.form.disc : '' },
@@ -367,8 +386,12 @@ export default function NewArrival({ products, suppliers, onSaved, raw = false, 
     // Модуль «Сырьё и состав» выключен (1.8.11) — состав не учитываем, товар обычный
     const recipe = rawOn ? (Array.isArray(form.recipe) ? form.recipe : []).filter((r) => Number(r.units) > 0) : []
     const composite = recipe.length > 0
-    if (!composite) {
-      const problem = lineProblem(draft)
+    // Товар, который делают заранее (1.8.36), идёт в накладную строкой, как обычный:
+    // сырьё по техкарте спишется при проведении прихода. Цена поставщика ему не нужна —
+    // проверяем только количество. Собираемый в чеке в накладную не идёт: остатка у него нет
+    const svoyNov = composite && form.recipeMode === 'production'
+    if (!composite || svoyNov) {
+      const problem = lineProblem(svoyNov ? { ...draft, base: '0', disc: '' } : draft)
       if (problem) return toast(`«${name}»: ${tr(problem)}`, 'err')
     }
     // Код ищем и генерируем по ВСЕМ товарам (1.8.30): на «Приходе сырья» в products лежит
@@ -407,32 +430,33 @@ export default function NewArrival({ products, suppliers, onSaved, raw = false, 
     setSavingNew(true)
     try {
       const created = await db.push('products', { ...productPayload(f), stock: 0, looseUnits: 0 })
-      if (composite) {
-        // Товар с техкартой строкой в приход не ставим: собираемому в чеке остаток
-        // не нужен вовсе, а выпускаемый (1.8.33) получит его на вкладке «Выпуск продукции»
+      if (composite && !svoyNov) {
+        // Собираемый в чеке товар строкой в приход не ставим: своего остатка
+        // у него нет вовсе — сырьё списывается в момент продажи
         setPrihod((x) => ({ form: { ...blankForm(), disc: x.discAll ? x.form.disc : '' } }))
         beepOk()
-        toast(
-          `«${created.name}» ${
-            f.recipeMode === 'production'
-              ? tr('заведён — теперь выпустите его на вкладке «Выпуск продукции»')
-              : tr('заведён как составной — остаток не ведётся, списывается сырьё')
-          }`,
-        )
+        toast(`«${created.name}» ${tr('заведён как составной — остаток не ведётся, списывается сырьё')}`)
         return focusScan()
       }
       const l = {
         ...lineFromProduct(created, { disc: form.disc }),
         qty: form.qty,
         pieces: form.pieces,
-        base: form.base,
-        disc: form.disc,
+        // Свой товар: цены поставщика нет — в строке ноль, себестоимость считается по сырью
+        base: svoyNov ? '0' : form.base,
+        disc: svoyNov ? '' : form.disc,
         price: form.price,
         expiryDate: form.expiryDate,
       }
       setPrihod((x) => ({ lines: [...x.lines, l], flash: l.key, form: { ...blankForm(), disc: x.discAll ? x.form.disc : '' } }))
       beepOk()
-      toast(`«${created.name}» ${tr('заведён в «Товарах» и добавлен в приход')}`)
+      toast(
+        `«${created.name}» ${
+          svoyNov
+            ? tr('заведён и добавлен в приход — сырьё по техкарте спишется со склада, когда проведёте приход')
+            : tr('заведён в «Товарах» и добавлен в приход')
+        }`,
+      )
       focusScan()
     } catch (e) {
       toast(tr(e.message), 'err')
@@ -664,6 +688,16 @@ export default function NewArrival({ products, suppliers, onSaved, raw = false, 
                     )}
                   </div>
                 </div>
+                {/* Свой товар (1.8.36): цену поставщика не спрашиваем — его себестоимость
+                    считается по тем партиям сырья, которые реально снимет приход */}
+                {cenaPoSyriu ? (
+                  <div className="prh-f" data-testid="prh-cena-po-tk">
+                    <label>{t('Цена поставщика')}</label>
+                    <div className="prh-ctl">
+                      <span className="prh-note prh-note-wrap">{t('считается по техкарте — по списанному сырью')}</span>
+                    </div>
+                  </div>
+                ) : (
                 <div className="prh-f">
                   <label className={draft && String(vUsd ? form.usd : form.base).trim() === '' ? 'req' : ''}>
                     {vUsd ? `${t('Цена поставщика')}, $` : t('Цена поставщика')}<span className="prh-star" aria-hidden="true">*</span>
@@ -682,6 +716,9 @@ export default function NewArrival({ products, suppliers, onSaved, raw = false, 
                     {draft && <span className="prh-note">{t('включая скидку')}: <b>{money(discCost(form.base, form.disc))}</b></span>}
                   </div>
                 </div>
+                )}
+                {/* У своего товара скидки поставщика не бывает: платить за него некому (1.8.36) */}
+                {!cenaPoSyriu && (
                 <div className="prh-f" data-tour="af.disc">
                   <label>{t('Скидка')}</label>
                   <div className="prh-ctl prh-disc">
@@ -695,6 +732,7 @@ export default function NewArrival({ products, suppliers, onSaved, raw = false, 
                     </label>
                   </div>
                 </div>
+                )}
                 <div className="prh-f">
                   <label>{srokOn ? t('Срок годности') : t('Текущий остаток')}</label>
                   <div className="prh-ctl">
@@ -920,6 +958,12 @@ export default function NewArrival({ products, suppliers, onSaved, raw = false, 
               </div>
             )}
 
+            {/* Техкарта выбранного товара (1.8.36): видно сразу, из чего торт и сколько
+                сырья уйдёт на набранное количество */}
+            {rawOn && !raw && tovarSTehkartoy && (
+              <TehkartaBlok tovar={tovarSTehkartoy} units={draft ? lineUnits(draft) : 0} products={vseTovary} toast={toast} />
+            )}
+
             {/* Подсказки про USB-сканер и про «строку из таблицы, Enter» — для компьютера: на
                 телефоне нет ни таблицы, ни Enter. Там остаётся только та, что про новый товар */}
             {(!telefon || nov) && (
@@ -957,6 +1001,134 @@ export default function NewArrival({ products, suppliers, onSaved, raw = false, 
         )}
       </section>
 
+    </div>
+  )
+}
+
+// ── Техкарта товара прямо в приходе (1.8.36) ──
+//
+// Торт делают заранее: его приход и есть выпуск — сырьё по техкарте уходит со своего
+// склада, а себестоимость считается по снятым партиям. Поэтому техкарту видно сразу в
+// форме: из чего торт, сколько сырья уйдёт на набранное количество и хватает ли его.
+//
+// Считает здесь только ПОКАЗ: настоящие партии снимет сервер (или касса без связи) —
+// у него и остатки свежее. Не хватит сырья — он откажется проводить приход и скажет,
+// чего и сколько не хватает; здесь это видно заранее, до «Оприходовать».
+//
+// «Изменить» открывает ту же техкарту, что в карточке товара: поправленное уходит в
+// карточку сразу — иначе пришлось бы уходить со страницы и терять набранную накладную.
+function TehkartaBlok({ tovar, units, products, toast }) {
+  const t = useT()
+  const can = useCan()
+  const skladOn = useModul('sklad')
+  const vidnoSklad = skladOn && can('sklad.view')
+  const batches = useCollectionIf('skladBatches', vidnoSklad)
+  const [okno, setOkno] = useState(null)
+  const [sohranyaem, setSohranyaem] = useState(false)
+
+  const byId = useMemo(() => new Map(products.map((p) => [p.id, p])), [products])
+  const stroki = useMemo(() => (tovar.recipe || []).filter((r) => Number(r.units) > 0), [tovar])
+  const vypusk = madeAhead(tovar)
+  // Годное сырьё на складе: просроченные партии не трогаем — печь из просроченной муки
+  // нельзя, и сервер их тоже обходит
+  const naSklade = useMemo(() => {
+    const m = new Map()
+    for (const b of batches || []) {
+      const d = daysToExpiry(b?.expiryDate)
+      if (d !== null && d < 0) continue
+      m.set(b.productId, (m.get(b.productId) || 0) + Math.max(0, Math.trunc(num(b.units))))
+    }
+    return m
+  }, [batches])
+
+  const nado = (r) => Number(r.units) * Math.max(0, Math.trunc(num(units)))
+  const malo = vypusk && vidnoSklad ? stroki.filter((r) => (naSklade.get(r.ingredientId) || 0) < nado(r)) : []
+
+  function otkryt() {
+    setOkno({
+      recipe: stroki.map((r) => ({ ingredientId: r.ingredientId, units: r.units, qty: recipeQtyText(byId.get(r.ingredientId), r.units) })),
+      mode: vypusk ? 'production' : 'sale',
+    })
+  }
+
+  async function sohranit() {
+    const recipe = (okno.recipe || []).filter((r) => Number(r.units) > 0).map((r) => ({ ingredientId: r.ingredientId, units: r.units }))
+    setSohranyaem(true)
+    try {
+      await db.update('products', tovar.id, { recipe, recipeMode: recipeModeFor(recipe, okno.mode) })
+      setOkno(null)
+      toast(`${tr('Техкарта сохранена')}: ${tovar.name}`)
+    } catch (e) {
+      toast(tr(e.message), 'err')
+    } finally {
+      setSohranyaem(false)
+    }
+  }
+
+  return (
+    <div className="prh-tk" data-testid="prh-tk" style={{ marginTop: 10, paddingTop: 10, borderTop: '1px solid var(--border)' }}>
+      <div className="prh-tk-head">
+        <b>{t('Техкарта')}: {tovar.name}</b>
+        {can('products.edit') && (
+          <button type="button" className="btn ghost" onClick={otkryt} data-testid="prh-tk-edit">{t('Изменить')}</button>
+        )}
+      </div>
+      <div className="tag-cat" style={{ marginTop: 2 }}>
+        {vypusk
+          ? t('Сырьё спишется со склада само, когда проведёте приход. Себестоимость посчитается по снятым партиям.')
+          : t('Этот товар собирается при продаже — сырьё спишется в чеке, приходом его обычно не оформляют.')}
+      </div>
+
+      {stroki.length === 0 ? (
+        <div className="tk-pusto" style={{ marginTop: 6 }}>{t('Техкарта пустая — товар приходит как обычный.')}</div>
+      ) : (
+        <div className="prh-tk-rows" data-testid="prh-tk-rows">
+          {stroki.map((r) => {
+            const ing = byId.get(r.ingredientId)
+            const est = naSklade.get(r.ingredientId) || 0
+            const nuzhno = nado(r)
+            return (
+              <div className={'prh-tk-row' + (vypusk && vidnoSklad && est < nuzhno ? ' low' : '')} key={r.ingredientId}>
+                <span className="prh-tk-name">{ing ? ing.name : t('удалённый товар')}</span>
+                <span className="prh-tk-na">{t('на 1')}: <b>{unitsText(r.units, ing, t)}</b></span>
+                {nuzhno > 0 && <span className="prh-tk-nado">{t('нужно')}: <b>{unitsText(nuzhno, ing, t)}</b></span>}
+                {vidnoSklad && <span className="prh-tk-est">{t('на складе')}: <b>{unitsText(est, ing, t)}</b></span>}
+              </div>
+            )
+          })}
+        </div>
+      )}
+
+      {malo.length > 0 && (
+        <div className="prh-tk-malo" data-testid="prh-tk-malo">
+          {t('На складе не хватает сырья')}:{' '}
+          {malo.map((r) => {
+            const ing = byId.get(r.ingredientId)
+            return `${ing ? ing.name : t('удалённый товар')} — ${t('нужно')} ${unitsText(nado(r), ing, t)}, ${t('есть')} ${unitsText(naSklade.get(r.ingredientId) || 0, ing, t)}`
+          }).join(' · ')}
+        </div>
+      )}
+
+      {okno && (
+        <Modal title={`${t('Техкарта')}: ${tovar.name}`} onClose={() => setOkno(null)} wide>
+          <RecipeEditor
+            value={okno.recipe}
+            onChange={(r) => setOkno((x) => ({ ...x, recipe: r }))}
+            products={products}
+            selfId={tovar.id}
+            unit={edinica(tovar)}
+            price={tovar.price}
+            mode={okno.mode}
+            onMode={(m) => setOkno((x) => ({ ...x, mode: m }))}
+          />
+          <div className="prh-add-actions">
+            <button type="button" className="btn ghost" onClick={() => setOkno(null)}>{t('Отмена')}</button>
+            <button type="button" className="btn green" onClick={sohranit} disabled={sohranyaem} data-testid="prh-tk-save">
+              {sohranyaem ? t('Сохранение…') : t('Сохранить техкарту')}
+            </button>
+          </div>
+        </Modal>
+      )}
     </div>
   )
 }

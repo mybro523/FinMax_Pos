@@ -2646,6 +2646,9 @@ html.has-foot .prh-side { max-height: calc(calc(var(--vh, 1vh) * 100) - 56px - v
 .prh-av .prh-ctl > .prh-unit { flex-shrink: 0; }
 .prh-av .prh-ctl > input[type="date"] { flex: 0 1 170px; }
 .prh-av .prh-note { font-size: 12.5px; color: var(--muted); white-space: nowrap; }
+/* Длинная подпись вместо поля («считается по техкарте», 1.8.36) переносится:
+   без этого она выходила из своей колонки и налезала на «Сумму строки» справа */
+.prh-av .prh-note-wrap { white-space: normal; line-height: 1.3; }
 .prh-av .prh-note b { color: var(--text); font-weight: 600; }
 .prh-av .prh-val { font-weight: 700; font-size: 14.5px; }
 .prh-av .prh-f-info { min-height: 32px; }
@@ -4606,6 +4609,26 @@ tr.inv-last > td:first-child { box-shadow: inset 3px 0 0 var(--gold); }
 .tk-rezhim button.active { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
 .tk-rezhim b { font-size: 13px; }
 .tk-rezhim span { font-size: 11.5px; color: var(--muted); line-height: 1.35; }
+/* ── Техкарта в форме прихода (1.8.36) ── */
+/* Торт делают заранее, и его приход списывает сырьё: из чего он и хватает ли сырья на
+   складе, видно прямо в форме — строкой на ингредиент, с подсветкой нехватки */
+.prh-tk-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.prh-tk-head b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.prh-tk-head .btn { flex: 0 0 auto; }
+.prh-tk-rows { display: flex; flex-direction: column; gap: 4px; margin-top: 8px; }
+.prh-tk-row {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto auto auto; gap: 4px 12px;
+  align-items: baseline; font-size: 12.5px; color: var(--muted);
+}
+.prh-tk-row b { color: var(--text); font-variant-numeric: tabular-nums; }
+.prh-tk-name { color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.prh-tk-row.low b { color: var(--danger); }
+.prh-tk-malo { margin-top: 8px; font-size: 12.5px; color: var(--danger); }
+@media (max-width: 600px) {
+  /* Телефон: четыре столбика в 320 px не помещаются — строки друг под другом */
+  .prh-tk-row { grid-template-columns: 1fr; }
+}
+
 .tk-itogi { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 8px; font-size: 12.5px; color: var(--muted); }
 .tk-itogi b { color: var(--text); }
 .tk-itogi .tk-minus { color: var(--danger); }

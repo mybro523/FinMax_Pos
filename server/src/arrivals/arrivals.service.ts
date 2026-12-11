@@ -13,6 +13,8 @@ import { lockSupplier } from '../suppliers/suppliers.service'
 import { forgetStamps, same, stamp } from '../common/stamps'
 import { CreateArrivalDto, UpdateArrivalDto } from './dto'
 import { addToSklad } from '../sklad/sklad.service'
+import { loadMadeAheadRecipes } from '../common/recipe'
+import { otmenitVypuskIn, proizvestiIn } from '../production/production.service'
 
 type Tx = Prisma.TransactionClient
 
@@ -133,9 +135,17 @@ export class ArrivalsService {
     return this.prisma.$transaction(async (tx) => {
       const ids = [...new Set(items.map((i) => i.productId))]
 
+      // ── Товар, который делают сами (1.8.36) ──
+      // У торта есть техкарта и признак «делается заранее»: его приход списывает сырьё
+      // со своего склада и сам считает себестоимость — по тем партиям, которые реально сняли.
+      // Деньги такой строки в накладную не идут: за свой торт поставщику не платят
+      const svoi = await loadMadeAheadRecipes(tx, ids)
+      if (svoi.size && toSklad) throw new BadRequestException(SVOY_NE_NA_SKLAD)
+      const syrioIds = [...new Set([...svoi.values()].flat().map((r) => r.ingredientId))]
       // Блокируем строки товаров (в едином порядке по id — без deadlock), чтобы
       // одновременные приходы одного товара не затирали себестоимость (read-modify-write).
-      await lockProducts(tx, ids)
+      // Сырьё техкарты — под тем же замком и одним запросом: порядок блокировки не должен расходиться
+      await lockProducts(tx, [...ids, ...syrioIds])
 
       const products = await tx.product.findMany({ where: { id: { in: ids } } })
       const byId = new Map(products.map((p) => [p.id, p]))
@@ -168,6 +178,8 @@ export class ArrivalsService {
       // встретиться в нескольких строках) — иначе средневзвешенная считалась бы неверно.
       const agg = new Map<string, { units: number; value: Prisma.Decimal }>()
       for (const it of arrivalItems) {
+        // Свой товар стоит столько, сколько сырья в него ушло, — среднюю закупочную ему сдвигает выпуск
+        if (svoi.has(it.productId)) continue
         const upp = it.unitsPerPack
         const units = this.unitsOf(it, upp)
         const a = agg.get(it.productId) || { units: 0, value: D(0) }
@@ -217,7 +229,7 @@ export class ArrivalsService {
       const pieceMoved = await applyOwnPiece(tx, items, byId)
       // Приход меняет закупочную цену (и цену продажи, если её назначили): это правка
       // карточки, и касса без связи должна видеть, что она была (common/stamps.ts)
-      for (const pid of agg.keys()) {
+      for (const pid of new Set([...agg.keys(), ...svoi.keys()])) {
         await stamp(tx, 'Product', pid, [
           ...(costMoved.has(pid) ? ['cost'] : []),
           ...(priceMoved.has(pid) ? ['price'] : []),
@@ -227,8 +239,26 @@ export class ArrivalsService {
         ])
       }
 
+      // Сырьё со склада — и себестоимость своего товара по снятым партиям (1.8.36).
+      // До суммы накладной: строка своего товара в деньги поставщику не идёт, но свою
+      // себестоимость в строке хранит — по ней считаются отчёты и виден приход
+      const vypuski: string[] = []
+      for (let n = 0; n < arrivalItems.length; n++) {
+        const it = arrivalItems[n]
+        if (!svoi.has(it.productId)) continue
+        const units = this.unitsOf(it, it.unitsPerPack)
+        const v = await proizvestiIn(
+          tx,
+          { productId: it.productId, units, src: 'sklad', expiryDate: expiryByIndex[n] },
+          userId ?? null,
+        )
+        vypuski.push(v.id)
+        arrivalItems[n] = { ...it, cost: D(v.cost).dividedBy(units).times(it.unitsPerPack).toDecimalPlaces(2) }
+      }
+
       let total = D(0)
       for (const it of arrivalItems) {
+        if (svoi.has(it.productId)) continue
         total = total.plus(it.cost.times(D(this.unitsOf(it, it.unitsPerPack)).div(it.unitsPerPack)))
       }
 
@@ -281,11 +311,19 @@ export class ArrivalsService {
       // упаковку ТОВАРА: у строки, посчитанной в другой упаковке, цена переводится
       for (let n = 0; n < arrivalItems.length; n++) {
         const it = arrivalItems[n]
+        // Свой товар на полку уже положил выпуск — второй раз партию не создаём
+        if (svoi.has(it.productId)) continue
         const p = byId.get(it.productId)!
         const units = this.unitsOf(it, it.unitsPerPack)
         const cost = costInPack(it.cost, it.unitsPerPack, uppOf(p))
         if (toSklad) await addToSklad(tx, it.productId, units, cost, expiryByIndex[n], arrival.id)
         else await addUnits(tx, it.productId, units, cost, expiryByIndex[n], arrival.id)
+      }
+
+      // Выпуски, сделанные этим приходом, запоминают его: по этому ключу удаление прихода
+      // вернёт сырьё на склад. Ключ ставим после: до создания прихода его id ещё не знаем
+      for (const [n, vid] of vypuski.entries()) {
+        await tx.production.update({ where: { id: vid }, data: { clientId: VYPUSK_KEY(arrival.id, n) } })
       }
 
       return arrival
@@ -403,6 +441,14 @@ const editUpp = (l: { unitsPerPack?: number | null }, p: { unit?: string | null;
 // правила — у метода update выше
 // at — когда правили (у кассы без связи — момент на кассе): по нему решается, чья правка
 // новее, если приход правили и там, и тут (common/stamps.ts)
+// ── Товар, который делают сами (1.8.36) ──
+// Приход торта списывает сырьё со склада и записывает выпуск: он помнит, какие
+// партии сырья сняли и почём. Ключ повтора вяжет выпуск с приходом: по нему приход
+// находит свои выпуски, когда его удаляют
+export const VYPUSK_KEY = (arrivalId: string, n: number) => `${arrivalId}:v${n}`
+export const VYPUSK_PREFIX = (arrivalId: string) => `${arrivalId}:v`
+export const SVOY_NE_NA_SKLAD = 'Товар из своего сырья приходит только в магазин — сырьё берётся со склада, а готовое встаёт на полку'
+export const SVOY_NE_PRAVITSYA = 'В этом приходе есть товар из своего сырья — править его нельзя. Удалите приход и проведите заново: сырьё вернётся на склад'
 export const SKLAD_ARRIVAL_NO_EDIT = 'Приход на склад не правится — удалите его и проведите заново'
 export const SKLAD_ARRIVAL_SPENT = 'Часть товара этого прихода уже ушла со склада — удалить приход нельзя'
 
@@ -410,6 +456,11 @@ export async function updateArrivalIn(tx: Tx, id: string, dto: UpdateArrivalDto,
   const arrival = await tx.arrival.findUnique({ where: { id }, include: { items: true } })
   if (!arrival) throw new BadRequestException('Приход не найден')
   if (arrival.place === 'sklad') throw new BadRequestException(SKLAD_ARRIVAL_NO_EDIT)
+  // Приход сделал торт из своего сырья (1.8.36): поправить количество означало бы
+  // долисать или вернуть сырьё теми же партиями — проще и честнее удалить и завести заново
+  if (await tx.production.findFirst({ where: { clientId: { startsWith: VYPUSK_PREFIX(id) } }, select: { id: true } })) {
+    throw new BadRequestException(SVOY_NE_PRAVITSYA)
+  }
 
   const byLineId = new Map(arrival.items.map((i) => [i.id, i]))
   const lines = dto.items.filter((l) => byLineId.has(l.id))
@@ -579,7 +630,13 @@ export async function removeArrivalIn(tx: Tx, id: string, at: Date = new Date())
   if (!arrival) return false
 
   const ids = [...new Set(arrival.items.map((i) => i.productId).filter(Boolean) as string[])]
-  await lockProducts(tx, ids)
+  // Приход сделал торт из своего сырья (1.8.36) — вместе с приходом отменяем и выпуск:
+  // готовое снимается с полки, сырьё возвращается на склад теми же партиями. Замок —
+  // одним запросом на товары и сырьё сразу: порядок блокировки не должен расходиться
+  const vypuski = await tx.production.findMany({ where: { clientId: { startsWith: VYPUSK_PREFIX(id) } }, select: { id: true, items: true } })
+  const syrioIds = vypuski.flatMap((v) => (Array.isArray(v.items) ? (v.items as unknown as { productId: string }[]) : []).map((l) => l.productId))
+  await lockProducts(tx, [...ids, ...syrioIds])
+  for (const v of vypuski) await otmenitVypuskIn(tx, v.id)
   const products = await tx.product.findMany({ where: { id: { in: ids } } })
   const byId = new Map(products.map((p) => [p.id, p]))
 

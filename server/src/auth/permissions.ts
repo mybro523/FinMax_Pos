@@ -201,8 +201,11 @@ export const OP_PERMISSIONS: Record<string, string[]> = {
   income: ['incomes.create'],
   'cash.move': ['shift.cash'],
   'supplier.return': ['arrivals.return'],
-  // Выпуск продукции (1.8.33): то же право, что на сайте
-  production: ['production.create'],
+  // ── Выпуск продукции (1.8.33), с 1.8.36 — часть прихода ──
+  // Отдельной накладной «Выпуск» больше нет: сырьё списывается, когда торт
+  // оприходовали. Поэтому права прихода тут достаточно — иначе касса списала бы сырьё
+  // у себя, а сервер отверг бы выпуск, и остатки разъехались бы
+  production: ['production.create', 'arrivals.create'],
   'production.delete': ['production.delete'],
   // Склад (1.8.0): перенос в магазин и правка остатка — как на сайте
   'sklad.toShop': ['sklad.move'],

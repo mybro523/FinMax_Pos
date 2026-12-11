@@ -38,7 +38,7 @@ function skolkoEst(db, ing, src, now) {
 }
 
 export function createProduction(ctx, raw) {
-  const { db, now } = ctx
+  const { db } = ctx
   const dto = bodyOf(raw)
   const c = checker()
   const clientId = c.str(dto.clientId, 'clientId', { optional: true })
@@ -55,6 +55,17 @@ export function createProduction(ctx, raw) {
       const already = docByClientId(db, 'production', clientId)
       if (already) return already.body
     }
+    return vypustit(ctx, { opId: newId(), productId, units, src, expiryDate, note, clientId })
+  })
+}
+
+// ── Выпуск: сырьё по техкарте уходит, готовое встаёт на полку ──
+// Общая часть: с 1.8.36 выпуск делает приход товара, который делают сами
+// (ops/arrival.mjs) — отдельной накладной у выпуска больше нет. Вызывается внутри
+// уже открытой транзакции: приход и выпуск должны лечь разом или никак
+export function vypustit(ctx, { opId, productId, units, src = 'sklad', expiryDate = null, note = '', clientId = null }) {
+  const { db, now } = ctx
+  {
     unitsOk(units)
     const product = productById(db, productId)
     if (!product) throw notFound('Товар не найден')
@@ -85,7 +96,6 @@ export function createProduction(ctx, raw) {
     }
 
     // ── Списываем сырьё и считаем, во что обошлась партия ──
-    const opId = newId()
     const lines = []
     let sebes = D(0)
     for (const r of recipe) {
@@ -152,7 +162,7 @@ export function createProduction(ctx, raw) {
       now,
     })
     return body
-  })
+  }
 }
 
 // ── Отмена выпуска ──

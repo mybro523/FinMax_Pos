@@ -4,6 +4,7 @@
 // оформление: правка и удаление прихода остаются за сервером). Каждая строка —
 // партия со своим сроком годности; закупочная цена товара после прихода становится
 // средневзвешенной между тем, что лежало, и тем, что привезли.
+import { recipeOf } from '../catalog.mjs'
 import { bodyOf, checker, expiryOk, MAX_MONEY, MAX_UPP, sumOk, unitsOk } from '../check.mjs'
 import { bad, inTx, newId } from '../db.mjs'
 import { enqueue, putDoc } from '../docs.mjs'
@@ -13,6 +14,7 @@ import { costCInPack, lineUpp, opensPack, packFor, pieceCentsIn } from '../piece
 import { myOpenShift } from '../docs.mjs'
 import { move, productById } from '../stock.mjs'
 import { supplierRow } from '../suppliers.mjs'
+import { vypustit } from './production.mjs'
 import { isoOrNull } from '../time.mjs'
 import { uppOf } from '../units.mjs'
 
@@ -66,6 +68,21 @@ export function createArrival(ctx, raw) {
       if (!byId.get(it.productId)) throw bad('Товар не найден')
     }
     const opId = newId()
+    // Идёнтификатор прихода нужен раньше самого документа: им подписаны выпуски (1.8.36)
+    const arrivalId = newId()
+
+    // ── Товар, который делают сами (1.8.36) ──
+    // У торта есть техкарта и признак «делается заранее»: его приход и есть выпуск —
+    // сырьё уйдёт со склада, себестоимость посчитается по снятым партиям, а в сумму
+    // накладной и в долг поставщику такая строка не идёт: за свой торт платить некому
+    const svoi = new Set()
+    for (const it of items) {
+      const p = byId.get(it.productId)
+      if (p?.recipeMode === 'production' && recipeOf(db, it.productId).length) svoi.add(it.productId)
+    }
+    if (svoi.size && place === 'sklad') {
+      throw bad('Товар из своего сырья приходит только в магазин — сырьё берётся со склада, а готовое встаёт на полку')
+    }
 
     // ── Упаковку поменяли прямо в приходе (1.5.12) ──
     // Как у сервера (applyPackChanges): карточка получает её раньше всего остального —
@@ -122,11 +139,31 @@ export function createArrival(ctx, raw) {
       return iso
     })
 
+    // ── Свой товар: сырьё со склада, себестоимость по снятым партиям (1.8.36) ──
+    // Не хватило сырья — приход не проводится вовсе (vypustit откажет до первого списания),
+    // и слова отказа те же, что у сервера. Серверу выпуск уйдёт своей операцией — с тем же
+    // ключом повтора, чтобы удаление прихода на сайте вернуло сырьё
+    lines.forEach((l, n) => {
+      if (!svoi.has(l.productId)) return
+      const v = vypustit(ctx, {
+        opId: newId(),
+        productId: l.productId,
+        units: l.units,
+        src: 'sklad',
+        expiryDate: expiry[n],
+        clientId: `${arrivalId}:v${n}`,
+      })
+      // Строка прихода запоминает, во что торт обошёлся: по ней считаются отчёты
+      lines[n] = { ...l, cost: D(v.cost).div(l.units).times(l.upp) }
+    })
+
     // Один товар может стоять в приходе несколькими строками. Среднюю цену считаем
-    // по товару целиком: сколько штук пришло и на какую сумму
+    // по товару целиком: сколько штук пришло и на какую сумму. Свой товар сюда не идёт:
+    // среднюю закупочную ему сдвинул выпуск, а денег поставщику за него нет
     const agg = new Map()
     let total = D(0)
     for (const l of lines) {
+      if (svoi.has(l.productId)) continue
       // Цена — за упаковку строки (за мешок, за килограмм): граммы оплачиваются долей
       const dolya = D(l.units).div(l.upp)
       const a = agg.get(l.productId) || { units: 0, value: D(0) }
@@ -161,10 +198,11 @@ export function createArrival(ctx, raw) {
       paidShiftId = shift.id
     }
 
-    const arrivalId = newId()
     const weighed = new Set()
 
     lines.forEach((l, n) => {
+      // Свой товар на полку уже положил выпуск — второй раз партию не создаём
+      if (svoi.has(l.productId)) return
       const p = byId.get(l.productId)
       // ── Приход на склад (1.8.0) ── Каждая строка — партия склада со своими ценой и сроком.
       // Средняя закупочная товара не меняется и на полку ничего не ложится: товар попадёт в
@@ -235,7 +273,8 @@ export function createArrival(ctx, raw) {
     items.forEach((it) => { if (it.price !== null && it.price !== undefined) newPrice.set(it.productId, toCents(D(it.price))) })
     const newPiece = new Map()
     items.forEach((it) => { if (it.piecePrice !== undefined) newPiece.set(it.productId, pieceCentsIn(it.piecePrice)) })
-    for (const pid of agg.keys()) {
+    // И свой товар тоже: в среднюю закупочную он не идёт, а цену продажи в приходе ему назначают так же
+    for (const pid of new Set([...agg.keys(), ...svoi])) {
       const p = byId.get(pid)
       const set = {}
       const was = {}
@@ -269,6 +308,9 @@ export function createArrival(ctx, raw) {
             ...(items[n].price !== null && items[n].price !== undefined ? { price: items[n].price } : {}),
             ...(items[n].piecePrice !== undefined ? { piecePrice: items[n].piecePrice } : {}),
             ...(items[n].packChanged && packMoved.has(items[n].productId) ? { packChanged: true, ...(packScaled.has(items[n].productId) ? { packScale: true } : {}) } : {}),
+            // Пометка «это свой товар»: сырьё мы уже списали сами и шлём выпуск отдельной операцией —
+            // серверу надо знать, что по этой строке он сам ничего не кладёт и не считает
+            ...(svoi.has(items[n].productId) ? { svoy: true } : {}),
           })),
         },
         // Срок годности в самом документе не хранится — он у партии. Серверу его

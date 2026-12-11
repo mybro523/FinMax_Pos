@@ -1191,6 +1191,14 @@ export class SyncService {
     if (await tx.arrival.findUnique({ where: { id: p.id }, select: { id: true } })) return p.id
 
     const ids = [...new Set(p.items.map((i) => i.productId))]
+    // ── Товар, который делают сами (1.8.36) ──
+    // Сырьё по техкарте касса списала у себя и прислала отдельной операцией выпуска
+    // (она же кладёт готовое на полку) — здесь такая строка остаётся только в документе:
+    // ни в сумму прихода, ни в остаток, ни в среднюю закупочную она не идёт
+    // Решает пометка кассы, а не нынешняя карточка товара: техкарту могли поменять, пока
+    // касса была без связи, и тогда товар лёг бы на полку дважды или ни разу. Записываем
+    // ровно то, что произошло в магазине. Кассы до 1.8.36 пометки не шлют — приход как раньше
+    const svoi = new Set(p.items.filter((i) => i.svoy).map((i) => i.productId))
     await lockProducts(tx, ids)
     const byId = new Map((await tx.product.findMany({ where: { id: { in: ids } } })).map((x) => [x.id, x]))
     for (const it of p.items) {
@@ -1211,6 +1219,7 @@ export class SyncService {
     const agg = new Map<string, { units: number; value: Prisma.Decimal }>()
     let total = D(0)
     for (const [n, it] of p.items.entries()) {
+      if (svoi.has(it.productId)) continue
       const upp = lineUpps[n]
       const dolya = D(unitsOf(it, upp)).div(upp)
       const a = agg.get(it.productId) || { units: 0, value: D(0) }
@@ -1341,7 +1350,7 @@ export class SyncService {
       ctx.extra.add('supplierPayments')
     }
     for (const [n, it] of p.items.entries()) {
-      if (counted.has(it.productId)) continue
+      if (counted.has(it.productId) || svoi.has(it.productId)) continue
       // Партия — с ценой за упаковку товара (после смены упаковки — за новую)
       const cost = costInPack(it.cost, lineUpps[n], uppOf(byId.get(it.productId)!))
       if (toSklad) await addToSklad(tx, it.productId, unitsOf(it, lineUpps[n]), cost, it.expiryDate, p.id)
@@ -1463,7 +1472,9 @@ export class SyncService {
   private async applyProduction(tx: Tx, p: ReturnType<typeof parseProduction>, ctx: Ctx): Promise<string> {
     const doc = await proizvestiIn(
       tx,
-      { id: p.id, clientId: p.id, date: p.date, productId: p.productId, units: p.units, src: p.src, expiryDate: p.expiryDate, note: p.note },
+      // Ключ повтора — свой, если касса его прислала (1.8.36): выпуск, сделанный
+      // приходом, помнит свой приход — иначе удаление прихода не нашло бы его и не вернуло сырьё
+      { id: p.id, clientId: p.clientId || p.id, date: p.date, productId: p.productId, units: p.units, src: p.src, expiryDate: p.expiryDate, note: p.note },
       ctx.tenantUserId,
       { tolerant: true },
     )
