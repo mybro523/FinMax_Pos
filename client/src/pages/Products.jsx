@@ -6,7 +6,7 @@ import StickyBar from '../components/StickyBar'
 import ChipsMore from '../components/ChipsMore'
 import { Modal, useToast, useDialog } from '../components/ui'
 import { Pagination, usePagination } from '../components/Pagination'
-import { useCollection, money, db, stockText } from '../db/store'
+import { useCollection, useFirstLoading, money, db, stockText } from '../db/store'
 import { normalizeScan, canonBarcode } from '../lib/scan'
 import { expiryStatus, expiryLabel } from '../lib/expiry'
 import { fmtDate } from '../lib/time'
@@ -55,6 +55,9 @@ const useTelefon = () => useSyncExternalStore(sledUzko, uzko, () => false)
 // отбор (продаётся / не продаётся) и название. raw — это раздел «Сырьё».
 export default function Products({ raw = false }) {
   const products = useCollection('products')
+  // Первая загрузка, показать ещё нечего: раньше в этом месте стояло «Ничего не найдено» —
+  // человек видел пустой магазин вместо «идёт загрузка» (1.8.38)
+  const gruzim = useFirstLoading('products')
   // Для составных товаров «остаток» = сколько можно собрать из ингредиентов (1.8.5).
   // Считается по ВСЕМ товарам: ингредиенты составного — как раз сырьё из соседнего раздела
   const byId = useMemo(() => new Map(products.map((p) => [p.id, p])), [products])
@@ -413,7 +416,13 @@ export default function Products({ raw = false }) {
                   </tr>
                 )
               })}
-              {filtered.length === 0 && <tr><td colSpan="8" className="empty">{t('Ничего не найдено')}</td></tr>}
+              {filtered.length === 0 && (
+                <tr>
+                  <td colSpan="8" className="empty" data-testid="prod-pusto">
+                    {gruzim ? t('Загружаю товары…') : t('Ничего не найдено')}
+                  </td>
+                </tr>
+              )}
             </tbody>
           </table>
         </div>

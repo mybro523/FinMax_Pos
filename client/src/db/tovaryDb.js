@@ -118,6 +118,8 @@ function hranilishe() {
 // случайно. Не тот магазин — стираем и начинаем с чистого листа
 export async function prochitat(code) {
   try {
+    // Магазин не назван — не читаем и точно не стираем: неизвестный не значит чужой (1.8.38)
+    if (!code) return null
     const h = hranilishe()
     const meta = await h.meta()
     if (meta.code !== code) {

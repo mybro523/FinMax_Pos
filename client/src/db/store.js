@@ -55,14 +55,17 @@ export const pathOf = (key) => '/' + (PATHS[key] || key)
 // другим именем и подхватить его нельзя даже случайно.
 const LS_BASE = 'apteka_cache_v3_'
 
+// Магазин ещё неизвестен: вход не выполнен. Не чужой магазин, а именно «пока не знаем»
+const NET = 'net'
+
 function currentCode() {
   try {
     // Ключ входа живёт во вкладке; старое хранилище — для проверок без браузера
     const tab = typeof sessionStorage !== 'undefined' ? sessionStorage.getItem('apteka_user') : null
     const u = JSON.parse(tab || localStorage.getItem('apteka_user') || 'null')
-    return u?.pharmacy?.code || 'net'
+    return u?.pharmacy?.code || NET
   } catch {
-    return 'net'
+    return NET
   }
 }
 
@@ -151,23 +154,25 @@ const isMutating = (key) => (mutating.get(key) || 0) > 0
 // Товары сервер досылает изменениями: сайт называет отметку прошлого ответа, сервер
 // отдаёт только то, что с тех пор изменилось. Отметка лежит рядом с кэшем товаров —
 // у каждого магазина своя. Пусто («0») — просим всё заново
+// Отметка хранится ТОЛЬКО рядом со списком, в IndexedDB (1.8.38). Раньше она лежала
+// отдельно, в localStorage, и одно могло пережить другое: список пропадал, а отметка
+// оставалась — и сайт говорил серверу «у меня всё есть с отметки N», слышал «ничего не
+// менялось» и оставался с пустым списком навсегда. Теперь список и отметка
+// пишутся одной записью (tovaryDb.js) и разойтись не могут
 const CURSOR_KEY = () => lsKey('products') + '_cursor'
 let cursor = ''
+// Чтение товаров с диска: запрос к серверу ждёт его, иначе отметка уйдёт раньше, чем станет ясно, есть ли список
+let diskTovary = Promise.resolve()
 function readCursor() {
+  cursor = ''
   try {
-    cursor = localStorage.getItem(CURSOR_KEY()) || ''
+    localStorage.removeItem(CURSOR_KEY()) // отметка прежних версий — больше там не нужна
   } catch {
-    cursor = ''
+    /* приватный режим */
   }
 }
 function setCursor(v) {
   cursor = String(v || '')
-  try {
-    if (cursor) localStorage.setItem(CURSOR_KEY(), cursor)
-    else localStorage.removeItem(CURSOR_KEY())
-  } catch {
-    /* приватный режим — просто будем спрашивать всё заново */
-  }
 }
 function forgetCursor() {
   setCursor('')
@@ -199,7 +204,7 @@ function hydrateFromDisk() {
 }
 hydrateFromDisk()
 readCursor()
-gidratTovary()
+diskTovary = gidratTovary()
 
 // ── Товары с диска ──
 // Их хранилище (IndexedDB) отвечает не сразу, поэтому список появляется чуть позже
@@ -207,13 +212,20 @@ gidratTovary()
 // ничего не берём: у нас данные свежее
 async function gidratTovary() {
   const code = currentCode()
+  // ── Магазин ещё неизвестен (1.8.38) ──
+  // Ключ входа живёт во вкладке, и в новой вкладке его нет: до входа код магазина
+  // равен 'net'. Раньше кэш всё равно читался, сохранённые товары СВОЕГО же магазина
+  // считались чужими и СТИРАЛИСЬ — а после входа показывать было уже нечего
+  if (code === NET) return
   const dannye = await prochitatTovary(code)
-  if (!dannye || code !== currentCode() || loaded.has('products')) return
-  if (!dannye.rows.length) return
+  if (code !== currentCode() || loaded.has('products')) return
+  // Отметка берётся только с диска и только вместе со списком: они записаны одной
+  // записью и разойтись не могут. Диска нет вовсе — нет и отметки: просим весь список
+  cursor = dannye ? String(dannye.cursor || '') : ''
+  if (!dannye || !dannye.rows.length) return
   base.products = dannye.rows
   cache.products = viewOf('products', dannye.rows)
   hydrated.add('products')
-  if (dannye.cursor && !cursor) setCursor(dannye.cursor)
   if (firstLoading.delete('products')) emit()
   else emit()
 }
@@ -231,7 +243,7 @@ export function rehydrateForShop() {
   hydrated.clear()
   hydrateFromDisk()
   readCursor()
-  gidratTovary()
+  diskTovary = gidratTovary()
   overlayRender()
   emit()
 }
@@ -310,10 +322,17 @@ export function fetchKey(key) {
   // Товары забираем изменениями: называем отметку прошлого ответа, сервер досылает
   // только то, что с тех пор изменилось (1.8.35). «0» — просим весь список
   const tovary = key === 'products'
-  const adres = tovary ? `${pathOf(key)}?since=${encodeURIComponent(cursor || '0')}` : pathOf(key) + (QUERY[key] || '')
+  // Адрес собирается не сейчас, а перед самим запросом: у товаров он содержит отметку,
+  // а отметка становится известна только после чтения диска
+  const adres = () => (tovary ? `${pathOf(key)}?since=${encodeURIComponent(cursor || '0')}` : pathOf(key) + (QUERY[key] || ''))
+  // Повторить запрос целиком: ставится внутри ответа, выполняется после уборки inflight
+  let povtorit = false
 
-  const p = api
-    .get(adres)
+  // Товары: сначала дочитываем диск (1.8.38). Иначе запрос уйдёт с чужой или пустой
+  // отметкой, а ответ «ничего не менялось» объявит раздел загруженным раньше, чем с диска
+  // придут товары — и экран останется пустым
+  const p = (tovary ? diskTovary.catch(() => {}) : Promise.resolve())
+    .then(() => api.get(adres()))
     .then((data) => {
       setConn('ok')
       if ((epoch.get(key) || 0) !== startedAt) return // пока ответ летел, список изменили — выбрасываем
@@ -323,6 +342,16 @@ export function fetchKey(key) {
         const osnova = (OVERLAY.has(key) ? base[key] : cache[key]) || EMPTY
         setCursor(data.cursor)
         const nichego = !data.full && !data.upsert.length && !(data.remove || []).length
+        // ── Сам себя чинит (1.8.38) ──
+        // Сервер говорит «у тебя всё есть», а показывать нечего: кэш пропал — почистили
+        // браузер, кончилось место, приватный режим. Забываем отметку и просим весь список
+        // заново — один раз за сеанс: после полного ответа раздел считается загруженным,
+        // и пустой магазин не будет переспрашивать список каждые восемь секунд
+        if (nichego && cursor && !loaded.has(key) && !osnova.length) {
+          forgetCursor()
+          povtorit = true
+          return
+        }
         // Ничего не менялось — не трогаем ни список, ни диск, ни экраны. Это обычный
         // случай: опрос идёт каждые восемь секунд, а товары меняются куда реже
         if (nichego) {
@@ -366,6 +395,9 @@ export function fetchKey(key) {
       inflight.delete(key)
       if (firstLoading.delete(key)) emit()
       else emit()
+      // Отметку забыли — спрашиваем весь список. Только здесь: пока запись в inflight
+      // не снята, fetchKey вернул бы самого себя и повтора не было бы
+      if (povtorit) fetchKey(key)
     })
   inflight.set(key, p)
   return p
@@ -402,9 +434,12 @@ function ensureLoaded(key) {
 export function resetStore({ keepShop = '' } = {}) {
   for (const k of COLLECTIONS) cache[k] = EMPTY
   for (const k of Object.keys(base)) delete base[k]
-  // Кэш товаров уходит — и отметка «до чего получено», и сами товары на диске
+  // Кэш товаров уходит — и отметка «до чего получено», и сами товары на диске.
+  // Но не при выходе без связи (keepShop): там товары этого же магазина остаются
+  // нарочно — следующий кассир войдёт без интернета, и взять список будет неоткуда.
+  // До 1.8.38 стиралось всегда, и обещание в комментарии выше не выполнялось
   forgetCursor()
-  ochistitTovary()
+  if (!keepShop) ochistitTovary()
   // Убираем кэш ВСЕХ магазинов, а не только текущего: этот сброс делается при выходе
   // и при смене того, кто работает, и оставлять после себя чужие данные незачем.
   // Заодно уходят остатки от прежних версий ключа.
