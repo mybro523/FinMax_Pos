@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from 'react'
 import { getUser } from '../../db/auth'
-import { rateNum, tjsToUsd, usdToTjs } from '../../lib/prihod'
+import { dostroitUsd, rateNum, tjsToUsd, usdToTjs } from '../../lib/prihod'
 import { blankPay, smenaRejima } from '../../lib/prihodDraft'
 
 export { stashLines } from '../../lib/prihodDraft'
@@ -166,8 +166,11 @@ const reUsd = (o, rate) => {
   return next
 }
 
+// Курс вписывают ПОСЛЕ переключения на «Доллар» — долларовые поля формы достраиваются
+// из сомони (dostroitUsd, 1.8.39). Достраивается только форма, то, что набирают сейчас:
+// в уже добавленной строке пустая долларовая цена — решение человека, «эту не меняю»
 export function setRate(rate) {
-  setPrihod((s) => ({ rate, lines: s.lines.map((l) => reUsd(l, rate)), form: reUsd(s.form, rate) }))
+  setPrihod((s) => ({ rate, lines: s.lines.map((l) => reUsd(l, rate)), form: dostroitUsd(reUsd(s.form, rate), rate) }))
 }
 
 // ── Переключили валюту в форме (1.8.37) ──

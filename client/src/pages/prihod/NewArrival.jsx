@@ -567,14 +567,15 @@ export default function NewArrival({ products, suppliers, onSaved, raw = false, 
                     {/* Строку вводили по доллару (1.8.37): под сомони — то, что вписали в валюте */}
                     <td className="num" data-label={t('Цена')}>
                       {n2(num(l.base))}
-                      {l.cur === 'usd' && <div className="tag-cat prh-c-usd" data-testid="prh-row-usd">${n2(num(l.usd))}</div>}
+                      {l.cur === 'usd' && String(l.usd ?? '').trim() !== '' && <div className="tag-cat prh-c-usd" data-testid="prh-row-usd">${n2(num(l.usd))}</div>}
                     </td>
                     <td className={'num' + bezSkidki} data-label={t('Скидка')}>{num(l.disc) > 0 ? pct(l.disc) : '—'}</td>
                     <td className={'num' + bezSkidki} data-label={t('Цена со скидкой')}>{n2(lineCost(l))}</td>
                     <td className={'num' + (num(l.price) !== l.price0 ? ' prh-changed' : '')} data-label={t('Розн. цена')} title={num(l.price) !== l.price0 ? `${t('Было')}: ${money(l.price0)}` : undefined}>
                       {n2(num(l.price))}
                       {/* Цена продажи в долларах (1.8.37): товар будет продаваться по доллару */}
-                      {l.cur === 'usd' && <div className="tag-cat prh-c-usd" data-testid="prh-row-price-usd">${n2(num(l.priceUsd))}</div>}
+                      {/* Цена не задана — метки «$0» не рисуем: товар останется в сомони, и строка не должна обещать обратного (1.8.39) */}
+                      {l.cur === 'usd' && String(l.priceUsd ?? '').trim() !== '' && <div className="tag-cat prh-c-usd" data-testid="prh-row-price-usd">${n2(num(l.priceUsd))}</div>}
                       {/* Своя цена за 1 шт (1.5.11) — второй строкой; у долларового её не бывает */}
                       {l.cur !== 'usd' && ownPiece(l) !== null && <div className={'tag-cat' + (pieceChanged(l) ? ' prh-changed' : '')}>{n2(ownPiece(l))}/{t(l.ves ? l.unit : 'шт')}</div>}
                     </td>
@@ -957,7 +958,9 @@ export default function NewArrival({ products, suppliers, onSaved, raw = false, 
                     </label>
                     {/* Цена в долларах — рядом сразу сомони по курсу: по ним ценник и остаток */}
                     {draft && vUsd && (kurs > 0
-                      ? <span className="prh-note" data-testid="prh-price-somoni">= <b>{money(num(form.price))}</b></span>
+                      ? (String(form.priceUsd ?? '').trim() === ''
+                        ? <span className="prh-note prh-need-rate" data-testid="prh-price-pusto">{t('пусто — товар останется в сомони')}</span>
+                        : <span className="prh-note" data-testid="prh-price-somoni">= <b>{money(num(form.price))}</b></span>)
                       : <span className="prh-note prh-need-rate">{t('Укажите курс доллара')}</span>)}
                     {draft && !nov && !vUsd && num(form.price) !== form.price0 && <span className="prh-was">{t('Было')}: {money(form.price0)}</span>}
                   </div>
