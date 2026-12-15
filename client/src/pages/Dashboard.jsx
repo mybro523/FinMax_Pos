@@ -23,7 +23,7 @@ import { periodFinance } from '../lib/finance'
 // Доллар в цене товара (1.8.37): Панель ведётся в сомони — долларовая часть чека входит
 // в неё по курсу своего чека (как в отчётах), а в списке чеков стоит рядом, в долларах
 import { chekVSomoni, summaCheka, dollary, strokaVUsd } from '../lib/valyuta'
-import { LuTriangleAlert } from 'react-icons/lu'
+import { LuTriangleAlert, LuDollarSign } from 'react-icons/lu'
 import { useT, translate as tr } from '../lib/i18n'
 import { useCan, getUser } from '../db/auth'
 import { useModul, useRouteOn } from '../lib/useModul'
@@ -221,6 +221,14 @@ export default function Dashboard() {
             </div>
           )}
           <div className="total-row big"><span>{t('Осталось прибыли')}</span><span style={{ color: 'var(--green)' }}>{money(f.profit)}</span></div>
+          {/* Долларовая часть этих же денег (1.8.40): строки выше — в сомони, доллар вошёл
+              в них по курсу своего чека. Здесь видно, сколько из этого продано по доллару */}
+          {f.hasUsd && (
+            <>
+              <div className="total-row" data-testid="profit-usd"><span>{t('Продано по доллару')}</span><span>{dollary(f.revenueUsd)}</span></div>
+              <div className="total-row"><span>{t('Валовой доход, $')}</span><span>{dollary(f.profitUsd)}</span></div>
+            </>
+          )}
           <div className="total-row"><span>{t('Маржа')}</span><span>{f.margin}%</span></div>
           <p style={{ fontSize: 13, color: 'var(--muted)', marginTop: 8, lineHeight: 1.6 }}>
             {t('За сегодня')} {stats.todayCount} {t('чек(ов)')}.{' '}
@@ -527,6 +535,14 @@ export default function Dashboard() {
     { k: `— ${t('Перевод')}`, sum: kop(stats.todayByPay.transfer) },
     { k: `— ${t('В долг')}`, sum: kop(stats.todayByPay.debt) },
     { k: t('Прибыль за сегодня'), sum: kop(stats.profitToday) },
+    // Сколько из выручки продано по доллару (1.8.40): в строках выше эти деньги уже
+    // есть — в сомони по курсу своего чека. Долларовых продаж не было — строки нет
+    ...(f.hasUsd
+      ? [
+          { k: t('Продано по доллару') + ', $', sum: kop(f.revenueUsd) },
+          { k: `— ${t('в сомони по курсам чеков')}`, sum: kop(f.revenueUsdTjs) },
+        ]
+      : []),
     { k: t('Списано за сегодня'), sum: kop(f.writeOffCost), cnt: f.writeOffCount || '' },
     { k: t('Остаток в магазине (по цене продажи)'), sum: kop(stats.stockValue), cnt: stats.stockUnits },
     ...(skladOn
@@ -631,6 +647,15 @@ export default function Dashboard() {
             у меня добра», хотя половина этой суммы ещё не заработана. Поэтому
             у обеих подписано, по какой цене считается: без подписи два разных
             числа про один склад выглядят как ошибка. */}
+        {/* ── Продано по доллару (1.8.40) ── */}
+        {/* Долларовая выручка — своей карточкой, рядом с сомониевой: до 1.8.40 её было
+            видно только внутри окна «Продажи за сегодня», и владелец, продав по доллару,
+            видел на панели одни сомони. Долларовых продаж за день не было — карточки
+            нет вовсе, и панель выглядит как раньше */}
+        {stats.fin.hasUsd && (
+          <Metric testid="card-dash-usd" label={t('Продано по доллару')} value={dollary(stats.fin.revenueUsd)} Icon={LuDollarSign} tint="green"
+            sub={`${money(stats.fin.revenueUsdTjs)} · ${t('в сомони по курсам чеков')}`} onClick={() => setModal({ type: 'sales' })} />
+        )}
         <Metric tour="dash.invested" testid="card-dash-invested" label={t('Вложено в товар')} value={money(stats.stockCost + sklad.cost)} Icon={LuBanknote} tint="accent"
           sub={skladOn ? `${t('по закупке')} · ${t('магазин')} ${money(stats.stockCost)} · ${t('склад')} ${money(sklad.cost)}` : t('по закупочной цене')} onClick={() => setModal({ type: 'invested' })} />
         <Metric tour="dash.stock" testid="card-dash-stock" label={t('Остаток в магазине')} value={money(stats.stockValue)} Icon={LuBoxes} tint="blue"

@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react'
-import { LuWallet, LuTrendingUp, LuBoxes, LuReceipt } from 'react-icons/lu'
+import { LuWallet, LuTrendingUp, LuBoxes, LuReceipt, LuDollarSign } from 'react-icons/lu'
 import Layout from '../components/Layout'
 import StickyBar from '../components/StickyBar'
 import { Modal, PAYMENTS } from '../components/ui'
@@ -259,6 +259,12 @@ export default function SalesReport() {
         <Metric label={t('Выручка')} value={money(poTov.itogo.revenue)} Icon={LuWallet} sub={t('по товарам')} onClick={() => setKartochka('revenue')} title={t('Подробнее')} testid="card-sr-revenue" />
         <Metric label={t('Себестоимость')} value={money(poTov.itogo.cost)} Icon={LuBoxes} sub={t('по товарам')} onClick={() => setKartochka('cost')} title={t('Подробнее')} testid="card-sr-cost" />
         <Metric label={t('Прибыль')} value={money(poTov.itogo.profit)} Icon={LuTrendingUp} good sub={t('по товарам')} onClick={() => setKartochka('profit')} title={t('Подробнее')} testid="card-sr-profit" />
+        {/* Продано по доллару (1.8.40) — своей карточкой, рядом с сомониевыми: раньше
+            долларовая выручка стояла строкой под карточками и терялась из виду */}
+        {fin.hasUsd && (
+          <Metric testid="card-sr-usd" label={t('Продано по доллару')} value={dollary(fin.revenueUsd)} Icon={LuDollarSign} tint="green"
+            sub={`${money(fin.revenueUsdTjs)} · ${t('в сомони по курсам чеков')}`} />
+        )}
         <Metric testid="card-sr-cheki" label={t('Чеков')} value={vse.itogo.cheki} sub={`${poTov.itogo.positions} ${t('наименований')}`} Icon={LuReceipt} onClick={() => setTab('cheki')} title={t('Показать чеки')} />
       </div>
 
@@ -273,14 +279,10 @@ export default function SalesReport() {
           <span className="tag-cat">{t('как в Панели управления')}</span>
         </div>
       )}
-      {/* Долларовые продажи (1.8.37): карточки выше — в сомони, долларовые вошли в них по
-          курсу своего чека. Эта строка показывает, сколько из них продано по доллару */}
+      {/* Суммы долларовых продаж — в карточке выше (1.8.40). Здесь осталась только
+          оговорка, без которой карточку можно принять за «ещё не учтённые» деньги */}
       {fin.hasUsd && (
-        <div className="note info" data-testid="sr-usd" style={{ margin: '0 0 12px', display: 'flex', flexWrap: 'wrap', gap: '4px 18px', alignItems: 'baseline' }}>
-          <span>{t('В том числе продано по доллару')}: <b>{dollary(fin.revenueUsd)}</b></span>
-          <span>{t('в сомони по курсам чеков')}: <b>{money(fin.revenueUsdTjs)}</b></span>
-          <span className="tag-cat">{t('долларовая часть уже в выручке выше')}</span>
-        </div>
+        <div className="tag-cat" data-testid="sr-usd" style={{ margin: '-6px 0 12px' }}>{t('долларовая часть уже в выручке выше')}</div>
       )}
       {tab === 'products' && fin.refunds > 0 && (
         <div className="tag-cat" style={{ margin: '-6px 0 12px' }}>{t('В таблице по строкам — сколько продано (валовый оборот); возвраты вычтены только в итоге выше.')}</div>

@@ -1,5 +1,5 @@
 import { useRef, useState, useMemo, useEffect } from 'react'
-import { LuWallet, LuTrendingUp, LuBoxes, LuReceipt, LuUndo2, LuHandCoins, LuPiggyBank, LuTruck, LuUsers, LuCalculator, LuCoins } from 'react-icons/lu'
+import { LuWallet, LuTrendingUp, LuBoxes, LuReceipt, LuUndo2, LuHandCoins, LuPiggyBank, LuTruck, LuUsers, LuCalculator, LuCoins, LuDollarSign } from 'react-icons/lu'
 import { Link } from 'react-router-dom'
 import Layout from '../components/Layout'
 import StickyBar from '../components/StickyBar'
@@ -292,6 +292,18 @@ function Opu({ onExcelRef }) {
         <Metric testid="card-opu-vyruchka" label={t('Выручка')} value={money(d.prodazha)} Icon={LuWallet} tint="accent" sub={t('подробнее')} onClick={() => setModal('vyruchka')} />
         <Metric testid="card-opu-sebest" label={t('Себестоимость')} value={money(d.sebestoimost)} Icon={LuBoxes} tint="blue" sub={t('подробнее')} onClick={() => setModal('sebest')} />
         <Metric testid="card-opu-valovoy" label={t('Валовой доход')} value={money(d.valovoy)} Icon={LuTrendingUp} tint="green" sub={t('подробнее')} onClick={() => setModal('valovoy')} />
+        {/* ── Продано по доллару (1.8.40) ── */}
+        {/* Долларовые продажи — своими карточками, наверху: до 1.8.40 они стояли таблицей
+            под всем отчётом, и владелец, продав по доллару, видел в карточках одни сомони.
+            Таблица внизу осталась расшифровкой. Долларовых продаж не было — карточек нет */}
+        {d.prodazhaUsd > 0 && (
+          <Metric testid="card-opu-usd" label={t('Продано по доллару')} value={dollary(d.prodazhaUsd)} Icon={LuDollarSign} tint="green"
+            sub={`${money(d.prodazhaUsdTjs)} · ${t('в сомони по курсам чеков')}`} />
+        )}
+        {d.prodazhaUsd > 0 && (
+          <Metric testid="card-opu-usd-valovoy" label={t('Валовой доход, $')} value={dollary(d.valovoyUsd)} Icon={LuTrendingUp} tint="green"
+            sub={`${t('Себестоимость, $')} ${dollary(d.sebestoimostUsd)}`} />
+        )}
         <Metric testid="card-opu-dohody" label={t('Прочие доходы')} value={money(d.prochieDohody)} Icon={LuCoins} tint="green" sub={t('подробнее')} onClick={() => setModal('dohody')} />
         <Metric testid="card-opu-postavshik" label={t('Поставщик')} value={money(d.supplierPaid)} Icon={LuTruck} tint="blue" sub={t('подробнее')} onClick={() => setModal('postavshik')} />
         <Metric testid="card-opu-zarplata" label={t('Зарплата')} value={money(d.zarplata)} Icon={LuUsers} tint="accent" sub={t('подробнее')} onClick={() => setModal('zarplata')} />
@@ -707,6 +719,13 @@ export default function Reports() {
           warn={data.writeOffCost > 0}
           onClick={() => setModal('profit')}
         />
+        {/* Продано по доллару (1.8.40) — на вкладке «Подробно» так же, как в отчёте о
+            прибылях и убытках: сомониевые карточки выше включают эти деньги по курсу
+            своего чека, а здесь видно, сколько из них взято долларами */}
+        {data.hasUsd && (
+          <Metric testid="card-rep-usd" label={t('Продано по доллару')} value={dollary(data.revenueUsd)} Icon={LuDollarSign} tint="green"
+            sub={`${money(data.revenueUsdTjs)} · ${t('в сомони по курсам чеков')}`} />
+        )}
         <Metric
           tour="rep.expenses" testid="card-rep-expenses"
           label={t('Расходы')}
