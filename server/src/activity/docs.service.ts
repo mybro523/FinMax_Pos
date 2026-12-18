@@ -68,7 +68,9 @@ export class DocsService {
         await this.svc(ArrivalsService).remove(id)
         break
       case 'expense':
-        await this.svc(ExpensesService).remove(id)
+        // force: как у денег в кассе — владелец убирает ошибку задним числом, закрытая
+        // смена не помеха, её итоги пересчитаются следом (1.8.41)
+        await this.svc(ExpensesService).remove(id, { force: true })
         break
       case 'income':
         await this.svc(IncomesService).remove(id)

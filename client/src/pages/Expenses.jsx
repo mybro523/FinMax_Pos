@@ -8,6 +8,7 @@ import { JournalFilter, JournalCount, useJournalFilter, periodText } from '../co
 import NumberInput from '../components/NumberInput'
 import ExportPechat, { PrintSheet } from '../components/ExportPechat'
 import { useCan, getUser } from '../db/auth'
+import { isDesktop } from '../lib/desktop'
 import { skachatXlsx } from '../lib/excel'
 import { byCategory } from '../lib/svodka'
 import { useCollection, money, onChanged } from '../db/store'
@@ -15,7 +16,6 @@ import { api } from '../db/api'
 import { addExpense, updateExpense, removeExpense } from '../db/ops'
 import { dayKey, fmtDate, fmtTime } from '../lib/time'
 import { useT } from '../lib/i18n'
-import { isDesktop } from '../lib/desktop'
 import SalaryPicker, { isZarplata, useStaff, staffName, monthName, ZARPLATA } from '../components/SalaryPicker'
 import { mesyacZarplaty, poslednieMesyacy, periodVeren, denText } from '../lib/otchety'
 
@@ -121,9 +121,18 @@ export default function Expenses() {
   const periodTotal = useMemo(() => journalRows.reduce((s, e) => s + (Number(e.amount) || 0), 0), [journalRows])
   const pg = usePagination(journalRows, 10, journal.controls.period + journal.controls.q + catFilter)
 
-  // Расход из кассы закрытой смены вошёл в её отчёт — его уже не меняют
+  // Расход из кассы закрытой смены вошёл в её отчёт — его уже не меняют.
+  // Исключение — владелец (1.8.41): ошибочную запись он убирает задним числом, и итоги
+  // смены пересчитываются следом. Править сумму нельзя и ему: ошиблись — удалить и внести
+  // заново (иначе отчёт смены и деньги в ящике разошлись бы молча)
   const closedShifts = useMemo(() => new Map(shifts.filter((s) => s.closedAt).map((s) => [s.id, s])), [shifts])
+  // Только на сайте: у программы для Windows свои правила — касса в закрытую смену не пишет
+  // ни при каких правах, и её очередь такую правку на сервер не понесёт. Кнопка, которая
+  // заведомо откажет, хуже замка, поэтому в программе владелец видит замок с подсказкой
+  const vladelec = getUser()?.role === 'founder' && !isDesktop
   const locked = (e) => !!e.fromCash && !!e.shiftId && closedShifts.has(e.shiftId)
+  // Удалить запись закрытой смены может только владелец — у остальных остаётся замок
+  const mozhnoUdalit = (e) => !locked(e) || vladelec
   const tillOf = (e) => closedShifts.get(e.shiftId)?.deviceName || tills.find((s) => s.shiftId === e.shiftId)?.deviceName || ''
 
   async function submit() {
@@ -157,10 +166,15 @@ export default function Expenses() {
   }
 
   async function remove(e) {
-    if (locked(e)) return toast(t('Смена этого расхода уже закрыта: он вошёл в её отчёт и больше не меняется.'), 'err')
+    if (!mozhnoUdalit(e)) return toast(t('Смена этого расхода уже закрыта: он вошёл в её отчёт и больше не меняется.'), 'err')
+    // Запись из закрытой смены (1.8.41): говорим прямо, что будет с её отчётом — владелец
+    // убирает ошибку задним числом, и Z-отчёт той смены пересчитается
+    const zakryta = locked(e)
     const ok = await dialog.confirm({
-      title: t('Удалить расход?'),
-      message: `«${t(e.category)}» — ${money(e.amount)}. ${e.fromCash ? t('Деньги вернутся в ожидаемые наличные смены.') : t('Он исчезнет из отчётов.')}`,
+      title: zakryta ? t('Удалить расход из закрытой смены?') : t('Удалить расход?'),
+      message: zakryta
+        ? `«${t(e.category)}» — ${money(e.amount)}. ${t('Запись исчезнет из расходов и отчётов, а отчёт её смены пересчитается: расходов из кассы станет меньше, ожидаемых наличных — больше на эту сумму.')}`
+        : `«${t(e.category)}» — ${money(e.amount)}. ${e.fromCash ? t('Деньги вернутся в ожидаемые наличные смены.') : t('Он исчезнет из отчётов.')}`,
       danger: true,
       confirmText: t('Удалить'),
     })
@@ -365,13 +379,21 @@ export default function Expenses() {
                 <td className="num" data-label={t('Сумма')} style={{ color: 'var(--danger)', whiteSpace: 'nowrap' }}>{money(e.amount)}</td>
                 <td className="num cell-actions" style={{ whiteSpace: 'nowrap', justifyContent: 'flex-end' }}>
                   {locked(e) ? (
-                    <span className="tag-cat" title={t('Смена закрыта — расход вошёл в её отчёт')} style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'flex-end', gap: 4 }}>
+                    <span className="tag-cat" title={isDesktop && getUser()?.role === 'founder' ? t('Смена закрыта — расход вошёл в её отчёт. Убрать такую запись можно на сайте.') : t('Смена закрыта — расход вошёл в её отчёт')} style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'flex-end', gap: 4 }}>
                       <LuLock size={14} /> {t('в отчёте смены')}
+                      {/* Владельцу — корзина рядом с замком (1.8.41): запись ошибочная, и убрать
+                          её он вправе; сумму при этом не правят, поэтому карандаша тут нет */}
+                      {vladelec && can('expenses.edit') && (
+                        <>
+                          {' '}
+                          <button className="btn ghost sm icon" data-testid="exp-del-locked" onClick={() => remove(e)} title={t('Удалить расход из закрытой смены')} aria-label={t('Удалить расход из закрытой смены')}><LuTrash2 size={15} /></button>
+                        </>
+                      )}
                     </span>
                   ) : (
                     can('expenses.edit') && <>
                       <button className="btn ghost sm icon" onClick={() => edit(e)} title={t('Изменить')} aria-label={t('Изменить')}><LuPencil size={15} /></button>{' '}
-                      <button className="btn ghost sm icon" onClick={() => remove(e)} title={t('Удалить')} aria-label={t('Удалить')}><LuTrash2 size={15} /></button>
+                      <button className="btn ghost sm icon" data-testid="exp-del" onClick={() => remove(e)} title={t('Удалить')} aria-label={t('Удалить')}><LuTrash2 size={15} /></button>
                     </>
                   )}
                 </td>

@@ -1,6 +1,7 @@
 import { Body, Controller, Delete, Get, Param, Patch, Post, Query } from '@nestjs/common'
 import { ExpensesService } from './expenses.service'
 import { CurrentUser, Modul, Perm } from '../auth/decorators'
+import { isOwner } from '../auth/permissions'
 import { PeriodQuery } from '../common/period'
 import { CreateExpenseCategoryDto, CreateExpenseDto, UpdateExpenseDto } from './dto'
 
@@ -51,11 +52,13 @@ export class ExpensesController {
     return this.expenses.update(id, dto)
   }
 
+  // Расход из кассы закрытой смены убирает только владелец (1.8.41): это запись задним
+  // числом, итоги смены после неё пересчитываются. У остальных остаётся прежний отказ
   @Delete(':id')
   @Modul('expenses')
   @Perm('expenses.edit')
-  remove(@Param('id') id: string) {
-    return this.expenses.remove(id)
+  remove(@Param('id') id: string, @CurrentUser() u: any) {
+    return this.expenses.remove(id, { force: isOwner(u) })
   }
 }
 

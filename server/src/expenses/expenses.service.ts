@@ -161,13 +161,20 @@ export class ExpensesService {
   }
 
   // Расход, который собираются изменить. Если он из кассы — его смена под замком и
-  // обязана быть открытой
-  private async editable(tx: Tx, id: string) {
+  // обязана быть открытой.
+  //
+  // force (1.8.41) — убирает ошибочную запись ВЛАДЕЛЕЦ, задним числом. Для него запрет
+  // «смена уже закрыта» снимается: итоги закрытой смены пересчитываются следом
+  // (recountClosedShift), и деньги не остаются ни в отчёте смены, ни в отчётах магазина.
+  // Так же давно работают деньги в кассе (shifts/cash.service) и оплаты поставщику.
+  // Снимается запрет только у УДАЛЕНИЯ: правку суммы в закрытой смене по-прежнему не
+  // делают — ошиблись, значит удаляют и вносят заново
+  private async editable(tx: Tx, id: string, opts: { force?: boolean } = {}) {
     const expense = await tx.expense.findUnique({ where: { id } })
     if (!expense) throw new NotFoundException('Расход не найден')
     if (expense.fromCash && expense.shiftId) {
       const shift = await lockShift(tx, expense.shiftId)
-      if (shift?.closedAt) throw new BadRequestException(SHIFT_CLOSED)
+      if (shift?.closedAt && !opts.force) throw new BadRequestException(SHIFT_CLOSED)
     }
     return expense
   }
@@ -198,9 +205,9 @@ export class ExpensesService {
     }, TX)
   }
 
-  async remove(id: string) {
+  async remove(id: string, opts: { force?: boolean } = {}) {
     await this.prisma.$transaction(async (tx) => {
-      const expense = await this.editable(tx, id)
+      const expense = await this.editable(tx, id, opts)
       await tx.expense.delete({ where: { id } })
       await forgetStamps(tx, 'Expense', id)
       if (expense.fromCash && expense.shiftId) await setExpenseCash(tx, expense.shiftId)
