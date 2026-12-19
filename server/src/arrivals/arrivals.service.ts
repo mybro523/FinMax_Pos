@@ -275,9 +275,15 @@ export class ArrivalsService {
         ])
       }
 
-      // Сырьё со склада — и себестоимость своего товара по снятым партиям (1.8.36).
+      // Сырьё из «Сырья» — и себестоимость своего товара по снятым партиям (1.8.36).
       // До суммы накладной: строка своего товара в деньги поставщику не идёт, но свою
-      // себестоимость в строке хранит — по ней считаются отчёты и виден приход
+      // себестоимость в строке хранит — по ней считаются отчёты и виден приход.
+      //
+      // src: 'shop' (1.8.43, решение владельца 19.12.2026) — берём РАБОЧИЙ запас сырья,
+      // тот, что виден в разделе «Сырьё», а не склад. Склад сырья стал запасом: кончилась
+      // мука в работе — её переносят со склада сырья и только потом пекут. Раньше было
+      // 'sklad', и остаток в «Сырье» лежал мимо выпуска — владелец видел муку на экране,
+      // а приход торта говорил «не хватает»
       const vypuski: string[] = []
       for (let n = 0; n < arrivalItems.length; n++) {
         const it = arrivalItems[n]
@@ -285,7 +291,7 @@ export class ArrivalsService {
         const units = this.unitsOf(it, it.unitsPerPack)
         const v = await proizvestiIn(
           tx,
-          { productId: it.productId, units, src: 'sklad', expiryDate: expiryByIndex[n] },
+          { productId: it.productId, units, src: 'shop', expiryDate: expiryByIndex[n] },
           userId ?? null,
         )
         vypuski.push(v.id)
@@ -483,8 +489,8 @@ const editUpp = (l: { unitsPerPack?: number | null }, p: { unit?: string | null;
 // находит свои выпуски, когда его удаляют
 export const VYPUSK_KEY = (arrivalId: string, n: number) => `${arrivalId}:v${n}`
 export const VYPUSK_PREFIX = (arrivalId: string) => `${arrivalId}:v`
-export const SVOY_NE_NA_SKLAD = 'Товар из своего сырья приходит только в магазин — сырьё берётся со склада, а готовое встаёт на полку'
-export const SVOY_NE_PRAVITSYA = 'В этом приходе есть товар из своего сырья — править его нельзя. Удалите приход и проведите заново: сырьё вернётся на склад'
+export const SVOY_NE_NA_SKLAD = 'Товар из своего сырья приходит только в магазин — сырьё берётся из «Сырья», а готовое встаёт на полку'
+export const SVOY_NE_PRAVITSYA = 'В этом приходе есть товар из своего сырья — править его нельзя. Удалите приход и проведите заново: сырьё вернётся в «Сырьё»'
 export const SKLAD_ARRIVAL_NO_EDIT = 'Приход на склад не правится — удалите его и проведите заново'
 export const SKLAD_ARRIVAL_SPENT = 'Часть товара этого прихода уже ушла со склада — удалить приход нельзя'
 

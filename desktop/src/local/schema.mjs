@@ -551,6 +551,25 @@ export const PHARMACY_SCHEMA = [
   `
   ALTER TABLE staff ADD COLUMN bonusMadeC INTEGER NOT NULL DEFAULT 0;
   `,
+  // ── Склад сырья: сырьё со склада переезжает в «Сырьё» (версия 1.8.43) ──
+  // Приход готового товара (торта) списывает сырьё из РАБОЧЕГО запаса — раздела меню
+  // «Сырьё», а не со склада (ops/arrival.mjs, src: 'shop'). Склад сырья стал отдельным
+  // разделом-запасом, из него переносят в работу руками. Поэтому сырьё, лежащее сейчас
+  // на складе, разом переезжает в работу: иначе после обновления приход торта перестал
+  // бы находить сырьё там, где оно лежит.
+  //
+  // Партия сохраняет свой id — и это главное. Такая же миграция есть на сервере
+  // (prisma/migrations/20261219_sklad_syrya): касса без связи переложит партии сама, а
+  // когда связь появится, журнал изменений принесёт ровно те же id — партия обновится,
+  // а не задвоится. Остаток товара здесь нигде не хранится, он всегда считается по
+  // партиям (stock.mjs, unitsOf), так что пересчитывать нечего
+  `
+  INSERT INTO batches (id, productId, units, sUnits, costC, expiryDate, arrivalId, note, createdAt)
+    SELECT b.id, b.productId, b.units, b.sUnits, b.costC, b.expiryDate, b.arrivalId, '', b.createdAt
+    FROM sklad_batches b JOIN products p ON p.id = b.productId
+    WHERE p.forSale = 0;
+  DELETE FROM sklad_batches WHERE productId IN (SELECT id FROM products WHERE forSale = 0);
+  `,
 ]
 
 // ── Общая база программы ──

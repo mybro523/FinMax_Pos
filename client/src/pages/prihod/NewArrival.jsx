@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   LuBanknote, LuCreditCard, LuClock, LuCalculator, LuTrash2, LuScanLine, LuPackagePlus, LuEraser,
-  LuPlus, LuCheck, LuListChecks, LuReceipt, LuSearch, LuRotateCcw, LuStore, LuWarehouse, LuDollarSign,
+  LuPlus, LuCheck, LuListChecks, LuReceipt, LuSearch, LuRotateCcw, LuStore, LuWarehouse, LuDollarSign, LuWheat,
 } from 'react-icons/lu'
 import { Modal, useToast, useDialog } from '../../components/ui'
 import { useTelefon } from '../../components/StickyBar'
@@ -10,7 +10,7 @@ import { productPayload, emptyProduct } from '../../components/ProductForm'
 import RecipeEditor from '../../components/RecipeEditor'
 import ProductExtras from '../../components/ProductExtras'
 import { useCashSources, sourceName } from '../../components/SupplierMoney'
-import { db, money, stockText, useCollectionIf } from '../../db/store'
+import { db, money, stockText } from '../../db/store'
 import { receiveArrival } from '../../db/ops'
 import { useCan } from '../../db/auth'
 import { useModul } from '../../lib/useModul'
@@ -18,9 +18,8 @@ import { useT, translate as tr } from '../../lib/i18n'
 import KameraKnopka from '../../components/KameraKnopka'
 import { normalizeScan, canonBarcode } from '../../lib/scan'
 import { beepOk, beepError } from '../../lib/sound'
-import { isVesovoy, EDINICY, uppOf, gramsOfKg, unitsText, edinica } from '../../lib/units'
+import { isVesovoy, EDINICY, uppOf, gramsOfKg, unitsText, edinica, stockUnits } from '../../lib/units'
 import { isComposite, madeAhead, recipeModeFor, recipeQtyText } from '../../lib/recipe'
-import { daysToExpiry } from '../../lib/expiry'
 import { AddCategoryBtn } from '../../components/CategorySelect'
 import { generateEan13, isInternalBarcode } from '../../lib/barcode'
 import { useCategories, categoryOptions, categoryNames } from '../../lib/categories'
@@ -1128,9 +1127,10 @@ export default function NewArrival({ products, suppliers, onSaved, raw = false, 
 
 // ── Техкарта товара прямо в приходе (1.8.36) ──
 //
-// Торт делают заранее: его приход и есть выпуск — сырьё по техкарте уходит со своего
-// склада, а себестоимость считается по снятым партиям. Поэтому техкарту видно сразу в
-// форме: из чего торт, сколько сырья уйдёт на набранное количество и хватает ли его.
+// Торт делают заранее: его приход и есть выпуск — сырьё по техкарте уходит из раздела
+// «Сырьё» (1.8.43: рабочий запас, а не склад), а себестоимость считается по снятым
+// партиям. Поэтому техкарту видно сразу в форме: из чего торт, сколько сырья уйдёт на
+// набранное количество и хватает ли его.
 //
 // Считает здесь только ПОКАЗ: настоящие партии снимет сервер (или касса без связи) —
 // у него и остатки свежее. Не хватит сырья — он откажется проводить приход и скажет,
@@ -1141,29 +1141,19 @@ export default function NewArrival({ products, suppliers, onSaved, raw = false, 
 function TehkartaBlok({ tovar, units, products, toast }) {
   const t = useT()
   const can = useCan()
-  const skladOn = useModul('sklad')
-  const vidnoSklad = skladOn && can('sklad.view')
-  const batches = useCollectionIf('skladBatches', vidnoSklad)
   const [okno, setOkno] = useState(null)
   const [sohranyaem, setSohranyaem] = useState(false)
 
   const byId = useMemo(() => new Map(products.map((p) => [p.id, p])), [products])
   const stroki = useMemo(() => (tovar.recipe || []).filter((r) => Number(r.units) > 0), [tovar])
   const vypusk = madeAhead(tovar)
-  // Годное сырьё на складе: просроченные партии не трогаем — печь из просроченной муки
-  // нельзя, и сервер их тоже обходит
-  const naSklade = useMemo(() => {
-    const m = new Map()
-    for (const b of batches || []) {
-      const d = daysToExpiry(b?.expiryDate)
-      if (d !== null && d < 0) continue
-      m.set(b.productId, (m.get(b.productId) || 0) + Math.max(0, Math.trunc(num(b.units))))
-    }
-    return m
-  }, [batches])
+  // Сколько сырья в работе — остаток раздела «Сырьё» (1.8.43). Именно оттуда приход торта
+  // его и спишет; склад сырья стал запасом, из него переносят руками. Просроченное сервер
+  // обойдёт сам: здесь показ, точные партии снимет он
+  const vRabote = (id) => Math.max(0, Math.trunc(stockUnits(byId.get(id))))
 
   const nado = (r) => Number(r.units) * Math.max(0, Math.trunc(num(units)))
-  const malo = vypusk && vidnoSklad ? stroki.filter((r) => (naSklade.get(r.ingredientId) || 0) < nado(r)) : []
+  const malo = vypusk ? stroki.filter((r) => vRabote(r.ingredientId) < nado(r)) : []
 
   function otkryt() {
     setOkno({
@@ -1196,7 +1186,7 @@ function TehkartaBlok({ tovar, units, products, toast }) {
       </div>
       <div className="tag-cat" style={{ marginTop: 2 }}>
         {vypusk
-          ? t('Сырьё спишется со склада само, когда проведёте приход. Себестоимость посчитается по снятым партиям.')
+          ? t('Сырьё спишется из «Сырья» само, когда проведёте приход. Себестоимость посчитается по снятым партиям.')
           : t('Этот товар собирается при продаже — сырьё спишется в чеке, приходом его обычно не оформляют.')}
       </div>
 
@@ -1206,14 +1196,14 @@ function TehkartaBlok({ tovar, units, products, toast }) {
         <div className="prh-tk-rows" data-testid="prh-tk-rows">
           {stroki.map((r) => {
             const ing = byId.get(r.ingredientId)
-            const est = naSklade.get(r.ingredientId) || 0
+            const est = vRabote(r.ingredientId)
             const nuzhno = nado(r)
             return (
-              <div className={'prh-tk-row' + (vypusk && vidnoSklad && est < nuzhno ? ' low' : '')} key={r.ingredientId}>
+              <div className={'prh-tk-row' + (vypusk && est < nuzhno ? ' low' : '')} key={r.ingredientId}>
                 <span className="prh-tk-name">{ing ? ing.name : t('удалённый товар')}</span>
                 <span className="prh-tk-na">{t('на 1')}: <b>{unitsText(r.units, ing, t)}</b></span>
                 {nuzhno > 0 && <span className="prh-tk-nado">{t('нужно')}: <b>{unitsText(nuzhno, ing, t)}</b></span>}
-                {vidnoSklad && <span className="prh-tk-est">{t('на складе')}: <b>{unitsText(est, ing, t)}</b></span>}
+                <span className="prh-tk-est">{t('в сырье')}: <b>{unitsText(est, ing, t)}</b></span>
               </div>
             )
           })}
@@ -1222,11 +1212,12 @@ function TehkartaBlok({ tovar, units, products, toast }) {
 
       {malo.length > 0 && (
         <div className="prh-tk-malo" data-testid="prh-tk-malo">
-          {t('На складе не хватает сырья')}:{' '}
+          {t('В «Сырье» не хватает')}:{' '}
           {malo.map((r) => {
             const ing = byId.get(r.ingredientId)
-            return `${ing ? ing.name : t('удалённый товар')} — ${t('нужно')} ${unitsText(nado(r), ing, t)}, ${t('есть')} ${unitsText(naSklade.get(r.ingredientId) || 0, ing, t)}`
+            return `${ing ? ing.name : t('удалённый товар')} — ${t('нужно')} ${unitsText(nado(r), ing, t)}, ${t('есть')} ${unitsText(vRabote(r.ingredientId), ing, t)}`
           }).join(' · ')}
+          {can('sklad.view') && <div>{t('Перенесите недостающее со склада сырья в «Сырьё».')}</div>}
         </div>
       )}
 
@@ -1451,7 +1442,11 @@ function FinishPanel({ suppliers, sup, total, lines, dialog, toast, onSaved, edi
           {estUsdLines && kurs > 0 && (
             <span className="prh-note" data-testid="prh-total-usd">{t('по доллару')}: ${n2(tjsToUsd(usdTjs, st.rate))} · {t('курс')} {n2(kurs)}</span>
           )}
-          {st.kuda === 'sklad' && can('sklad.view') && <span className="badge low" data-testid="prh-na-sklad" style={{ alignSelf: 'flex-start' }}>{t('Товар — на склад')}</span>}
+          {st.kuda === 'sklad' && can('sklad.view') && (
+            <span className="badge low" data-testid="prh-na-sklad" style={{ alignSelf: 'flex-start' }}>
+              {st.rejim === 'syrio' ? t('Сырьё — на склад сырья') : t('Товар — на склад')}
+            </span>
+          )}
           <small>{lines.length} {t('поз.')}{sup ? ` · ${sup.name}` : ''}</small>
           <button type="button" className="btn green big" data-tour="af.submit" disabled={!lines.length} onClick={submit}>
             <span className="ic"><LuCheck size={18} /></span> {t('Оприходовать')}
@@ -1470,15 +1465,25 @@ function FinishPanel({ suppliers, sup, total, lines, dialog, toast, onSaved, edi
 // ── Куда: магазин или склад (1.8.0) ──
 // Склад — отдельный запас: продажи берут товар только из магазина. Приход на склад
 // пополняет склад, в магазин товар потом переносят («Склад → В магазин» или
-// «Свой склад» слева). Без права на склад выбора нет — приход идёт в магазин
+// «Свой склад» слева). Без права на склад выбора нет — приход идёт в магазин.
+//
+// В сырьевой накладной (1.8.43) те же две кнопки названы по-своему: «В сырьё» — сразу
+// в работу, оттуда его берёт приход торта (так стоит по умолчанию), «На склад сырья» —
+// в запас, откуда переносят руками, когда в работе кончилось
 export function KudaBlock() {
   const can = useCan()
   const st = usePrihod()
   if (!can('sklad.view')) return null
-  const KNOPKI = [
-    ['shop', tr('В магазин'), LuStore],
-    ['sklad', tr('На склад'), LuWarehouse],
-  ]
+  const syrio = st.rejim === 'syrio'
+  const KNOPKI = syrio
+    ? [
+        ['shop', tr('В сырьё'), LuWheat],
+        ['sklad', tr('На склад сырья'), LuWarehouse],
+      ]
+    : [
+        ['shop', tr('В магазин'), LuStore],
+        ['sklad', tr('На склад'), LuWarehouse],
+      ]
   return (
     <div style={{ margin: '10px 0 4px' }} data-tour="af.kuda" data-testid="prh-kuda">
       <label style={{ display: 'block', fontSize: 13, color: 'var(--muted)', marginBottom: 6 }}>{tr('Куда')}</label>

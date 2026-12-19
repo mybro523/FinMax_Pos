@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react'
-import { LuArrowRightLeft, LuSearch, LuStore } from 'react-icons/lu'
+import { LuArrowRightLeft, LuSearch, LuStore, LuWheat } from 'react-icons/lu'
 import NumberInput from './NumberInput'
 import { useModul } from '../lib/useModul'
 import { useToast } from './ui'
@@ -62,8 +62,10 @@ export function QtyFields({ p, packs, pieces, onChange, testid }) {
 // «Перенести в магазин» — один документ на все заполненные строки: сервер снимает
 // товар со склада (сначала ближайший срок) и кладёт в магазин партиями с теми же
 // ценой и сроком. Денег и долгов перенос не создаёт.
-// rows — строки склада (lib/sklad.js: skladPoTovaram); onDone — после переноса
-export function PerenosForm({ rows, onDone, onCancel, compact = false }) {
+// rows — строки склада (lib/sklad.js: skladPoTovaram); onDone — после переноса.
+// raw (1.8.43) — та же форма на складе сырья: действие то же самое, но «магазин» для
+// сырья называется «Сырьё» (тот самый раздел меню), оттуда его берёт приход торта
+export function PerenosForm({ rows, raw = false, onDone, onCancel, compact = false }) {
   const t = useT()
   const srokOn = useModul('expiry')
   const toast = useToast()
@@ -85,7 +87,7 @@ export function PerenosForm({ rows, onDone, onCancel, compact = false }) {
     setBusy(true)
     try {
       await skladToShop(chosen.map((x) => ({ productId: x.r.productId, units: x.units })))
-      toast(`${t('Перенесено в магазин')}: ${chosen.length} ${t('поз.')}`)
+      toast(`${raw ? t('Перенесено в сырьё') : t('Перенесено в магазин')}: ${chosen.length} ${t('поз.')}`)
       setVvod({})
       onDone?.()
     } catch (e) {
@@ -99,14 +101,14 @@ export function PerenosForm({ rows, onDone, onCancel, compact = false }) {
     <div className="sklad-perenos" data-testid="sklad-perenos">
       <label className="prh-sheet-search" style={{ marginBottom: 10 }}>
         <LuSearch size={15} aria-hidden="true" />
-        <input className="tovar-poisk" value={q} onChange={(e) => setQ(e.target.value)} placeholder={t('Название или штрихкод…')} aria-label={t('Поиск товара на складе')} data-testid="perenos-q" />
+        <input className="tovar-poisk" value={q} onChange={(e) => setQ(e.target.value)} placeholder={t('Название или штрихкод…')} aria-label={raw ? t('Поиск сырья на складе') : t('Поиск товара на складе')} data-testid="perenos-q" />
         <KameraKnopka onCode={setQ} testid="kamera-perenos" />
       </label>
       {/* На телефоне — без своей прокрутки: листается окно или страница (m-tovary.css) */}
       <div className="okno-list" style={{ maxHeight: compact ? '46vh' : '60vh', overflow: 'auto' }}>
         <table className="table-cards">
           <thead>
-            <tr><th>{t('Товар')}</th><th className="num">{t('На складе')}</th><th className="num">{t('В магазине')}</th><th>{t('Перенести')}</th></tr>
+            <tr><th>{raw ? t('Сырьё') : t('Товар')}</th><th className="num">{t('На складе')}</th><th className="num">{raw ? t('В сырье') : t('В магазине')}</th><th>{t('Перенести')}</th></tr>
           </thead>
           <tbody>
             {list.map((r) => {
@@ -119,7 +121,7 @@ export function PerenosForm({ rows, onDone, onCancel, compact = false }) {
                     <div className="tag-cat">{r.product.barcode}{srokOn && r.expiry ? ` · ${t('срок')} ${fmtDate(r.expiry)}` : ''}</div>
                   </td>
                   <td className="num" data-label={t('На складе')}><b>{unitsText(r.units, r.product, t)}</b></td>
-                  <td className="num" data-label={t('В магазине')}>{stockText(r.product, t)}</td>
+                  <td className="num" data-label={raw ? t('В сырье') : t('В магазине')}>{stockText(r.product, t)}</td>
                   <td data-label={t('Перенести')}>
                     <QtyFields p={r.product} packs={v.packs} pieces={v.pieces} testid="perenos-qty" onChange={(x) => setVvod({ ...vvod, [r.productId]: x })} />
                     {units > r.units && <div className="tag-cat" style={{ color: 'var(--danger)' }}>{t('больше, чем на складе')}</div>}
@@ -133,11 +135,11 @@ export function PerenosForm({ rows, onDone, onCancel, compact = false }) {
       </div>
       <div className="modal-actions" style={{ alignItems: 'center' }}>
         <span className="tag-cat" style={{ marginRight: 'auto' }}>
-          {chosen.length ? `${t('Выбрано')}: ${chosen.length} ${t('поз.')} · ${t('по закупке')} ${money(sum)}` : t('Впишите количество у нужных товаров')}
+          {chosen.length ? `${t('Выбрано')}: ${chosen.length} ${t('поз.')} · ${t('по закупке')} ${money(sum)}` : raw ? t('Впишите количество у нужного сырья') : t('Впишите количество у нужных товаров')}
         </span>
         {onCancel && <button type="button" className="btn ghost" onClick={onCancel}>{t('Отмена')}</button>}
         <button type="button" className="btn green" data-testid="perenos-go" disabled={busy || !chosen.length} onClick={go}>
-          <span className="ic">{compact ? <LuArrowRightLeft size={16} /> : <LuStore size={16} />}</span> {busy ? t('Переносим…') : t('Перенести в магазин')}
+          <span className="ic">{compact ? <LuArrowRightLeft size={16} /> : raw ? <LuWheat size={16} /> : <LuStore size={16} />}</span> {busy ? t('Переносим…') : raw ? t('Перенести в сырьё') : t('Перенести в магазин')}
         </button>
       </div>
     </div>

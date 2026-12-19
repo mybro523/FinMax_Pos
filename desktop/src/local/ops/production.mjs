@@ -28,7 +28,11 @@ function kolvo(units, p) {
   return rest ? `${packs} уп + ${rest} шт` : `${packs} уп`
 }
 
-export const GDE = (src) => (src === 'sklad' ? 'на складе' : 'в магазине')
+// Где искали сырьё и куда идти за недостающим — слово в слово как у сервера
+// (production.service.ts). С 1.8.43 приход своего товара берёт сырьё из рабочего
+// запаса, того самого раздела «Сырьё» в меню
+export const GDE = (src) => (src === 'sklad' ? 'на складе сырья' : 'в «Сырье»')
+export const KUDA_IDTI = 'Перенесите недостающее со склада сырья в «Сырьё».'
 
 // Сколько годного сырья лежит там, откуда выпуск берёт
 function skolkoEst(db, ing, src, now) {
@@ -92,7 +96,10 @@ export function vypustit(ctx, { opId, productId, units, src = 'sklad', expiryDat
     }
     if (malo.length) {
       const hvatit = Number.isFinite(mozhno) ? Math.max(0, mozhno) : 0
-      throw bad(`Не хватает сырья ${GDE(src)} на ${kolvo(units, product)}.\n${malo.join('\n')}\nХватит на ${kolvo(hvatit, product)}`)
+      throw bad(
+        `Не хватает сырья ${GDE(src)} на ${kolvo(units, product)}.\n${malo.join('\n')}\nХватит на ${kolvo(hvatit, product)}` +
+          (src === 'shop' ? `\n${KUDA_IDTI}` : ''),
+      )
     }
 
     // ── Списываем сырьё и считаем, во что обошлась партия ──

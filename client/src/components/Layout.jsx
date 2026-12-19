@@ -5,7 +5,7 @@ import {
   LuClipboardList, LuReceipt, LuTrendingUp, LuSettings, LuClock, LuTag, LuCalculator,
   LuUsers, LuCalendarClock, LuUndo2, LuTrash2, LuClipboardCheck, LuTriangleAlert,
   LuGraduationCap, LuHandCoins, LuTruck, LuShieldCheck, LuChartColumn, LuScale, LuCoins, LuInfo, LuWarehouse,
-  LuWheat,
+  LuWheat, LuBoxes,
 } from 'react-icons/lu'
 import { useAuth, leavePharmacy } from '../db/auth'
 import { can, kassaFirst } from '../lib/permissions'
@@ -28,6 +28,8 @@ import emblem from '../assets/brand/emblem-64.png'
 // Порядок — как попросил владелец магазина (1.5.5), слева направо и сверху вниз: сетка
 // меню — 6 колонок × 4 ряда, касса занимает две клетки, и 23 раздела встают в неё ровно.
 // 1.8.0: добавился «Склад» — сетка 5 × 5 (24 раздела, касса — две клетки), тоже ровно.
+// 1.8.43: добавился «Склад сырья» — 26 разделов, 27 клеток; по шесть в ряд это те же
+// пять рядов (Home.jsx сам считает колонки и растягивает последний неполный ряд).
 // noPic — у раздела нет объёмной картинки Icons8: на плитке его значок
 export const NAV = [
   { to: '/dashboard', label: 'Панель управления', Icon: LuLayoutDashboard, perm: 'dashboard.view' },
@@ -43,6 +45,11 @@ export const NAV = [
   // Живёт под модулем «Сырьё и состав» (lib/moduli.js): выключен — плитки и адреса нет
   { to: '/syrio', label: 'Сырьё', Icon: LuWheat, perm: 'products.view', noPic: true },
   { to: '/sklad', label: 'Склад', Icon: LuWarehouse, perm: 'sklad.view', noPic: true },
+  // Склад сырья (1.8.43) — рядом со «Складом»: тот же экран, отбор «не для продажи».
+  // Живёт сразу под двумя модулями — «Склад» и «Сырьё и состав» (lib/moduli.js).
+  // Значок — коробки, а не колос: колос уже у «Сырья», и две одинаковые плитки
+  // подряд в меню не различить
+  { to: '/sklad-syrio', label: 'Склад сырья', Icon: LuBoxes, perm: 'sklad.view', noPic: true },
   { to: '/returns', label: 'Возврат товара', Icon: LuUndo2, perm: 'returns.view' },
   { to: '/writeoffs', label: 'Списание', Icon: LuTrash2, perm: 'writeoffs.view' },
   { to: '/expiry', label: 'Срок годности', Icon: LuCalendarClock, perm: 'expiry.view', expiryBadge: true },

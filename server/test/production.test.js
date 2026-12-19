@@ -15,7 +15,7 @@ const test = require('node:test')
 const assert = require('node:assert/strict')
 const { Prisma } = require('@prisma/client')
 
-const { proizvestiIn, otmenitVypuskIn, GDE } = require('../dist/production/production.service')
+const { proizvestiIn, otmenitVypuskIn, GDE, KUDA_IDTI } = require('../dist/production/production.service')
 const { loadSaleRecipes, loadRecipes } = require('../dist/common/recipe')
 const { parseProduction, parseProductionDelete, OP_TYPES } = require('../dist/sync/payload')
 const { OP_PERMISSIONS, ALL_PERMISSIONS, ROLE_PRESETS } = require('../dist/auth/permissions')
@@ -189,7 +189,7 @@ test('не хватает сырья — отказ до списания, с п
   // Яиц 30 — хватит на 7 тортов; просим 10
   await assert.rejects(
     proizvestiIn(tx, { productId: 'tort', units: 10, src: 'sklad' }, null),
-    (e) => e.message === 'Не хватает сырья на складе на 10 шт.\nЯйцо: нужно 40 шт, есть 30 шт\nХватит на 7 шт',
+    (e) => e.message === 'Не хватает сырья на складе сырья на 10 шт.\nЯйцо: нужно 40 шт, есть 30 шт\nХватит на 7 шт',
   )
   assert.equal(skladUnits(db, 'muka'), 7000)
   assert.equal(skladUnits(db, 'yaico'), 30)
@@ -379,6 +379,22 @@ test('права выпуска: есть в списке, готовые рол
 })
 
 test('подпись «откуда» — словами владельца', () => {
-  assert.equal(GDE('sklad'), 'на складе')
-  assert.equal(GDE('shop'), 'в магазине')
+  // 1.8.43: два склада. Выпуск со склада говорит «на складе сырья», а из рабочего
+  // запаса — «в «Сырье»»: именно так называется раздел меню, куда владельцу идти
+  assert.equal(GDE('sklad'), 'на складе сырья')
+  assert.equal(GDE('shop'), 'в «Сырье»')
+})
+
+test('не хватило в работе — сказано, что перенести со склада сырья; со склада такой подсказки нет', async () => {
+  const { tx } = pekarnya()
+  // В рабочем запасе сырья нет вовсе (оно всё на складе) — выпуск «из «Сырья»» откажет
+  await assert.rejects(
+    proizvestiIn(tx, { productId: 'tort', units: 1, src: 'shop' }, null),
+    (e) => e.message.includes(KUDA_IDTI) && e.message.includes('в «Сырье»'),
+  )
+  // А выпуск со склада сырья никуда не посылает: оно там и лежит
+  await assert.rejects(
+    proizvestiIn(tx, { productId: 'tort', units: 100, src: 'sklad' }, null),
+    (e) => !e.message.includes(KUDA_IDTI) && e.message.includes('на складе сырья'),
+  )
 })

@@ -101,10 +101,16 @@ export default function Arrivals() {
   // в истории активности и в отчётах
   const tovary = useMemo(() => (rawOn ? products.filter((p) => p.forSale !== false) : products), [products, rawOn])
   const syrio = useMemo(() => products.filter((p) => p.forSale === false), [products])
-  // Склад (1.8.0): «Свой склад» слева — перенос со склада в магазин
+  // Склад (1.8.0): «Свой склад» слева — перенос со склада в магазин.
+  // Сырья здесь нет (1.8.43): оно лежит на своём складе и переносится в «Сырьё»
+  // там же — в разделе «Склад сырья»
   const skladMove = can('sklad.view') && can('sklad.move')
   const skladBatches = useCollectionIf('skladBatches', skladMove)
-  const skladRows = useMemo(() => (skladMove ? skladPoTovaram(skladBatches, products) : []), [skladMove, skladBatches, products])
+  const skladRows = useMemo(() => {
+    if (!skladMove) return []
+    const vse = skladPoTovaram(skladBatches, products)
+    return rawOn ? vse.filter((r) => r.product.forSale !== false) : vse
+  }, [skladMove, skladBatches, products, rawOn])
   const svoySklad = skladMove && !!st.svoySklad
   // «Склад → Приход на склад» открывает новое поступление с «Куда: Склад» (?kuda=sklad);
   // «Товары → Добавить товар» (1.8.17) — сразу форму нового товара (?nov=1);
@@ -115,8 +121,10 @@ export default function Arrivals() {
     const params = new URLSearchParams(location.search)
     if (params.get('kuda') === 'sklad') {
       if (can('arrivals.create')) {
-        setRejim('tovar')
-        setPrihod({ tab: 'new', kuda: 'sklad', svoySklad: false })
+        // «Склад сырья → Приход на склад сырья» (1.8.43) ведёт в сырьевую накладную
+        const vSklSyrio = params.get('syrio') === '1' && rawOn
+        setRejim(vSklSyrio ? 'syrio' : 'tovar')
+        setPrihod({ tab: vSklSyrio ? 'newRaw' : 'new', kuda: 'sklad', svoySklad: false })
       }
       navigate('/arrivals', { replace: true })
       return

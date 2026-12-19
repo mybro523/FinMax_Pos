@@ -76,7 +76,13 @@ async function haveUnits(tx: Tx, ing: Ing, src: string): Promise<number> {
   return p ? Math.max(0, totalUnits(p) - Math.max(0, p.expiredUnits || 0)) : 0
 }
 
-export const GDE = (src: string) => (src === 'sklad' ? 'на складе' : 'в магазине')
+// Где искали сырьё. 'shop' — рабочий запас, тот самый раздел «Сырьё» в меню: с 1.8.43
+// приход своего товара берёт сырьё оттуда, и говорить «в магазине» значило бы посылать
+// владельца не на тот экран
+export const GDE = (src: string) => (src === 'sklad' ? 'на складе сырья' : 'в «Сырье»')
+// Куда идти за недостающим. Со склада сырья переносят в «Сырьё» руками — так владелец
+// видит, сколько запаса ушло в работу (решение 19.12.2026)
+export const KUDA_IDTI = 'Перенесите недостающее со склада сырья в «Сырьё».'
 
 // ── Выпуск ──
 // tolerant — операция, которая УЖЕ случилась на кассе без связи: торты испекли и, может
@@ -130,7 +136,8 @@ export async function proizvestiIn(tx: Tx, input: ProductionInput, userId: strin
     if (malo.length) {
       const hvatit = Number.isFinite(mozhno) ? Math.max(0, mozhno) : 0
       throw new BadRequestException(
-        `Не хватает сырья ${GDE(src)} на ${unitsText(units, product)}.\n${malo.join('\n')}\nХватит на ${unitsText(hvatit, product)}`,
+        `Не хватает сырья ${GDE(src)} на ${unitsText(units, product)}.\n${malo.join('\n')}\nХватит на ${unitsText(hvatit, product)}` +
+          (src === 'shop' ? `\n${KUDA_IDTI}` : ''),
       )
     }
   }

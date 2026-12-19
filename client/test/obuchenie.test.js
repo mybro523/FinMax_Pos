@@ -137,11 +137,13 @@ test('метки в цикле меню на месте', () => {
 })
 
 // 1.8.30: сырьё стало своим разделом (рядом с «Товарами») — 25 разделов, шесть рядов.
-// Последний ряд неполный: он растягивается на всю ширину (Home.jsx, spans)
+// 1.8.43: рядом со «Складом» встал «Склад сырья» — 26 разделов, 27 клеток, те же пять
+// рядов по шесть плиток. Последний ряд неполный: он растягивается на всю ширину
+// (Home.jsx, spans)
 test('порядок плиток меню — как попросил владелец (касса на две клетки, «Сырьё» рядом с «Товарами»)', () => {
   assert.deepEqual(адресаМеню(), [
     '/dashboard', '/pos', '/shift', '/debts', '/discounts', '/deferred', '/sales-report', '/arrivals',
-    '/products', '/syrio', '/sklad', '/returns', '/writeoffs', '/expiry', '/inventory', '/orders', '/suppliers',
+    '/products', '/syrio', '/sklad', '/sklad-syrio', '/returns', '/writeoffs', '/expiry', '/inventory', '/orders', '/suppliers',
     '/supplier-report', '/incomes', '/expenses', '/reports', '/employees', '/roles', '/obuchenie', '/settings',
   ])
 })

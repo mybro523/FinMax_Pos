@@ -27,7 +27,9 @@ export const MODULES = [
   { key: 'discounts', label: 'История скидок', routes: ['/discounts'], perms: ['discounts.view'] },
   { key: 'deferred', label: 'Отложенные штрихкоды', routes: ['/deferred'], perms: ['deferred.view', 'deferred.manage', 'pos.defer'] },
   { key: 'salesReport', label: 'Отчёт продажи', routes: ['/sales-report'], perms: ['reports.view', 'reports.export'] },
-  { key: 'sklad', label: 'Склад', routes: ['/sklad'], perms: ['sklad.view', 'sklad.move'] },
+  // Склад (1.8.0). С 1.8.43 у него два раздела меню: «Склад» — товары, «Склад сырья» —
+  // запас сырья. Оба адреса здесь: выключат модуль — пропадут оба
+  { key: 'sklad', label: 'Склад', routes: ['/sklad', '/sklad-syrio'], perms: ['sklad.view', 'sklad.move'] },
   { key: 'returns', label: 'Возврат товара', routes: ['/returns'], perms: ['returns.view', 'returns.create'] },
   { key: 'writeoffs', label: 'Списание', routes: ['/writeoffs'], perms: ['writeoffs.view', 'writeoffs.create'] },
   { key: 'expiry', label: 'Срок годности', routes: ['/expiry'], perms: ['expiry.view'] },
@@ -42,7 +44,9 @@ export const MODULES = [
   // встроенные элементы — редактор состава, галочка «Сырьё — не для продажи» в карточке
   // и в приходе, вкладка «Приход сырья». Выключен — раздела нет, встроенное спрятано
   // (moduleOn), а продажа составных товаров остаётся data-driven и от модуля не зависит.
-  { key: 'raw', label: 'Сырьё и состав', routes: ['/syrio'], perms: [] },
+  // «Склад сырья» (1.8.43) принадлежит сразу двум модулям: пропадёт и без «Склада»,
+  // и без «Сырья» — раздел без любого из них бессмыслен
+  { key: 'raw', label: 'Сырьё и состав', routes: ['/syrio', '/sklad-syrio'], perms: [] },
   // Отложенные товары (1.8.20): не раздел меню, а встроенные элементы — вкладка «Отложенные
   // товары» на странице «Отложенные штрихкоды» и значок/F7 «отложить» в кассе. routes/perms
   // пусты: модуль только прячет эти элементы на фронте (moduleOn). Сам список отложенных

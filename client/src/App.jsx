@@ -230,6 +230,9 @@ function AuthedApp({ user }) {
           <Route path="/writeoffs" element={guarded('writeoffs.view', <WriteOffs />)} />
           <Route path="/inventory" element={guarded('inventory.view', <Inventory />)} />
           <Route path="/sklad" element={guarded('sklad.view', <Sklad />)} />
+          {/* Склад сырья (1.8.43) — тот же экран, отбор «не для продажи»: на складе
+              товаров сырья больше нет, запас сырья живёт отдельным разделом */}
+          <Route path="/sklad-syrio" element={guarded('sklad.view', <Sklad raw />)} />
           <Route path="/shift" element={guarded('shift.view', <Shift />)} />
           <Route path="/debts" element={guarded('debts.view', <Debts />)} />
           <Route path="/discounts" element={guarded('discounts.view', <Discounts />)} />

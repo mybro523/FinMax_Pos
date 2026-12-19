@@ -1,11 +1,14 @@
-// ── Приход товара, который делают сами (1.8.36) ──
+// ── Приход товара, который делают сами (1.8.36, источник сырья изменён в 1.8.43) ──
 //
 // Отдельной накладной «Выпуск продукции» больше нет: торт оформляют обычным приходом, а
-// сырьё по техкарте уходит со своего склада само. Правила, которые нельзя нарушить молча:
-//   • сырьё списывается со СКЛАДА, себестоимость торта — сумма снятых партий;
+// сырьё по техкарте уходит само. Правила, которые нельзя нарушить молча:
+//   • сырьё списывается из РАБОЧЕГО ЗАПАСА — раздела меню «Сырьё», а не со склада сырья
+//     (решение владельца 19.12.2026); себестоимость торта — сумма снятых партий;
 //   • строка торта в сумму накладной и в долг поставщику не идёт: платить за него некому;
-//   • не хватает сырья — приход не проводится вовсе, и сказано, чего не хватает;
-//   • удаление прихода возвращает сырьё на склад теми же партиями и снимает торт с полки;
+//   • не хватает сырья — приход не проводится вовсе, и сказано, чего не хватает и что
+//     недостающее переносят со склада сырья;
+//   • мешки, лежащие на складе сырья, приход не спасают: их переносят в «Сырьё» руками;
+//   • удаление прихода возвращает сырьё теми же партиями и снимает торт с полки;
 //   • правка такого прихода не принимается — только удалить и провести заново;
 //   • приход своего товара на склад не принимается: готовое встаёт на полку магазина.
 //
@@ -188,25 +191,31 @@ const skladUnits = (db, pid) => db.sklad.filter((b) => b.productId === pid).redu
 const shopUnits = (db, pid) => db.batches.filter((b) => b.productId === pid).reduce((s, b) => s + b.units, 0)
 const tovar = (db, pid) => db.products.find((p) => p.id === pid)
 
-// Торт из 300 г муки и 4 яиц, делается заранее. Сырьё — на складе двумя партиями муки
+// Торт из 300 г муки и 4 яиц, делается заранее. Сырьё — В РАБОТЕ (раздел «Сырьё»),
+// мука двумя партиями: с 1.8.43 приход торта берёт сырьё оттуда, а не со склада
 const TEHKARTA = [
   { productId: 'tort', ingredientId: 'muka', units: 300 },
   { productId: 'tort', ingredientId: 'yaico', units: 4 },
 ]
-const NA_SKLADE = [
+const V_RABOTE = [
   { productId: 'muka', units: 2000, cost: D(6), expiryDate: day('2027-03-01') },
   { productId: 'muka', units: 5000, cost: D(5), expiryDate: null },
   { productId: 'yaico', units: 30, cost: D(2), expiryDate: null },
 ]
+const UPP = { muka: 1000, yaico: 1 }
 
-function pekarnya({ mode = 'production', sklad = NA_SKLADE, suppliers = [] } = {}) {
+// Остаток карточки — по её партиям: его читает проверка «хватит ли сырья» (haveUnits)
+function pekarnya({ mode = 'production', syrio = V_RABOTE, sklad = [], suppliers = [] } = {}) {
+  const est = (id) => syrio.filter((b) => b.productId === id).reduce((s, b) => s + b.units, 0)
+  const ostatok = (id) => ({ stock: Math.floor(est(id) / UPP[id]), looseUnits: est(id) % UPP[id] })
   return fakeDb({
     products: [
-      { id: 'muka', name: 'Мука', unit: 'кг', unitsPerPack: 1000, cost: D(6) },
-      { id: 'yaico', name: 'Яйцо', unit: 'шт', unitsPerPack: 1, cost: D(2) },
+      { id: 'muka', name: 'Мука', unit: 'кг', unitsPerPack: 1000, cost: D(6), ...ostatok('muka') },
+      { id: 'yaico', name: 'Яйцо', unit: 'шт', unitsPerPack: 1, cost: D(2), ...ostatok('yaico') },
       { id: 'tort', name: 'Торт медовый', unit: 'шт', unitsPerPack: 1, cost: D(0), price: D(300), recipeMode: mode },
       { id: 'soda', name: 'Сода', unit: 'шт', unitsPerPack: 1, cost: D(3), price: D(5) },
     ],
+    batches: syrio,
     sklad,
     recipe: TEHKARTA,
     suppliers,
@@ -215,14 +224,14 @@ function pekarnya({ mode = 'production', sklad = NA_SKLADE, suppliers = [] } = {
 
 const stroka = (over = {}) => ({ productId: 'tort', qty: 5, pieces: 0, cost: 0, discount: 0, ...over })
 
-test('приход торта: сырьё ушло со склада, себестоимость — из снятых партий', async () => {
+test('приход торта: сырьё ушло из «Сырья», себестоимость — из снятых партий', async () => {
   const { db, service } = pekarnya()
   const arrival = await service.create({ items: [stroka()] }, 'u1')
 
   // Мука: 5 × 300 г = 1500 г из партии с ближним сроком (6 за кг) → 9.
   // Яйца: 5 × 4 = 20 шт по 2 → 40. Итого 49 на пять тортов — по 9,80 за штуку
-  assert.equal(skladUnits(db, 'muka'), 5500)
-  assert.equal(skladUnits(db, 'yaico'), 10)
+  assert.equal(shopUnits(db, 'muka'), 5500)
+  assert.equal(shopUnits(db, 'yaico'), 10)
   assert.equal(shopUnits(db, 'tort'), 5)
   assert.equal(tovar(db, 'tort').cost.toString(), '9.8')
 
@@ -257,31 +266,47 @@ test('смешанная накладная: в сумму и долг идёт 
 })
 
 test('не хватает сырья — приход не проводится, и сказано, чего не хватает', async () => {
-  const { db, service } = pekarnya({ sklad: [{ productId: 'muka', units: 1000, cost: D(6) }, { productId: 'yaico', units: 30, cost: D(2) }] })
+  const { db, service } = pekarnya({ syrio: [{ productId: 'muka', units: 1000, cost: D(6) }, { productId: 'yaico', units: 30, cost: D(2) }] })
   await assert.rejects(() => service.create({ items: [stroka()] }, 'u1'), (e) => {
-    assert.match(e.message, /Не хватает сырья на складе/)
+    assert.match(e.message, /Не хватает сырья в «Сырье»/)
     assert.match(e.message, /Мука: нужно 1,5 кг, есть 1 кг/)
     assert.match(e.message, /Хватит на 3 шт/)
+    // И сказано, что делать: недостающее переносят со склада сырья
+    assert.match(e.message, /Перенесите недостающее со склада сырья в «Сырьё»\./)
     return true
   })
-  // Отказ — ДО первого списания: склад не тронут, торта на полке нет
-  assert.equal(skladUnits(db, 'muka'), 1000)
-  assert.equal(skladUnits(db, 'yaico'), 30)
+  // Отказ — ДО первого списания: сырьё не тронуто, торта на полке нет
+  assert.equal(shopUnits(db, 'muka'), 1000)
+  assert.equal(shopUnits(db, 'yaico'), 30)
   assert.equal(shopUnits(db, 'tort'), 0)
   assert.equal(db.productions.length, 0)
 })
 
-test('удаление прихода: торт снят с полки, сырьё вернулось на склад', async () => {
+test('мешки на складе сырья приход не спасают — их переносят в «Сырьё» руками', async () => {
+  // В работе пусто, зато на складе сырья его вдоволь: приход всё равно откажет —
+  // ровно эту путаницу и разводит отдельный раздел «Склад сырья» (1.8.43)
+  const { db, service } = pekarnya({ syrio: [], sklad: V_RABOTE })
+  await assert.rejects(() => service.create({ items: [stroka()] }, 'u1'), (e) => {
+    assert.match(e.message, /Не хватает сырья в «Сырье»/)
+    assert.match(e.message, /Перенесите недостающее со склада сырья в «Сырьё»\./)
+    return true
+  })
+  // Запас на складе сырья не тронут — его переносят отдельным действием
+  assert.equal(skladUnits(db, 'muka'), 7000)
+  assert.equal(shopUnits(db, 'tort'), 0)
+})
+
+test('удаление прихода: торт снят с полки, сырьё вернулось в «Сырьё»', async () => {
   const { db, tx, service } = pekarnya()
   const arrival = await service.create({ items: [stroka()] }, 'u1')
   assert.equal(await removeArrivalIn(tx, arrival.id), true)
 
   assert.equal(shopUnits(db, 'tort'), 0)
-  // Сырьё вернулось теми же партиями и с их ценой
-  assert.equal(skladUnits(db, 'muka'), 7000)
-  assert.equal(skladUnits(db, 'yaico'), 30)
+  // Сырьё вернулось теми же партиями и с их ценой — туда же, откуда его брали
+  assert.equal(shopUnits(db, 'muka'), 7000)
+  assert.equal(shopUnits(db, 'yaico'), 30)
   // Возврат ложится отдельной партией с ценой той, из которой брали: по 6 за кг снова 2 кг
-  const mukaPoCene = db.sklad
+  const mukaPoCene = db.batches
     .filter((b) => b.productId === 'muka')
     .reduce((m, b) => m.set(b.cost.toString(), (m.get(b.cost.toString()) || 0) + b.units), new Map())
   assert.deepEqual([...mukaPoCene.entries()].sort(), [['5', 5000], ['6', 2000]])
@@ -308,7 +333,7 @@ test('свой товар на склад не приходит: готовое 
     assert.equal(e.message, SVOY_NE_NA_SKLAD)
     return true
   })
-  assert.equal(skladUnits(db, 'muka'), 7000)
+  assert.equal(shopUnits(db, 'muka'), 7000)
 })
 
 test('собираемый в чеке товар приход не трогает: сырьё спишет продажа', async () => {
@@ -318,7 +343,7 @@ test('собираемый в чеке товар приход не трогае
   // Это обычная строка прихода: деньги в накладной, партия от прихода, сырьё на месте
   assert.equal(arrival.total.toString(), '500')
   assert.equal(shopUnits(db, 'tort'), 5)
-  assert.equal(skladUnits(db, 'muka'), 7000)
+  assert.equal(shopUnits(db, 'muka'), 7000)
   assert.equal(db.productions.length, 0)
 })
 
