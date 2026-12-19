@@ -544,6 +544,13 @@ export const PHARMACY_SCHEMA = [
   ALTER TABLE products ADD COLUMN priceUsdC INTEGER;
   DELETE FROM meta WHERE key IN ('cursor', 'wcursor');
   `,
+  // ── Бонус за изготовленную штуку (версия 1.8.42) ──
+  // bonusMadeC — сколько дирамов сотруднику за каждую выпущенную штуку. Второй бонус
+  // рядом с процентом от продаж (bonusBp), а не вместо него: кондитер может и продавать.
+  // Ноль — как было: бонуса за изготовление нет
+  `
+  ALTER TABLE staff ADD COLUMN bonusMadeC INTEGER NOT NULL DEFAULT 0;
+  `,
 ]
 
 // ── Общая база программы ──

@@ -423,10 +423,38 @@ export function prodazhiSotrudnika(sales, userId, from, to) {
   return kop((sales || []).filter((s) => (s.userId || s.user?.id) === userId && vPeriode(s.date, from, to)).reduce((a, s) => a + num(s.total), 0))
 }
 
-// К выдаче: оклад + бонус (процент от продаж). Всё до дирама
-export function zarplataKVydache({ salary, bonusPercent, salesSum }) {
+// ── Сколько сотрудник изготовил за период (1.8.42) ──
+// Выпуски — это и приход своего товара: торт оприходовали, сырьё списалось (1.8.36).
+// units у выпуска — базовые единицы: у штучного товара это штуки, у весового (кг, л) —
+// граммы и миллилитры. Бонус платят за целую единицу — за штуку торта и за килограмм
+// теста, поэтому у весового граммы переводим в его единицу. Товара в списке нет (удалили
+// или список ещё не пришёл) — считаем как записано, штуками
+export function vypuskSotrudnika(productions, userId, from, to, byId) {
+  if (!userId) return 0
+  let n = 0
+  for (const v of productions || []) {
+    if ((v.userId || v.user?.id) !== userId) continue
+    if (!vPeriode(v.date, from, to)) continue
+    const p = byId instanceof Map ? byId.get(v.productId) : null
+    const units = Math.max(0, num(v.units))
+    n += isVesovoy(p) ? units / 1000 : units
+  }
+  // Дробные килограммы оставляем: 1,5 кг теста — это полтора раза по ставке
+  return kop(n)
+}
+
+// К выдаче: оклад + бонус от продаж (процент) + бонус за изготовление (сумма за штуку).
+// Два бонуса рядом, а не вместо друг друга: кондитер и печёт, и продаёт (1.8.42).
+// Всё до дирама
+export function zarplataKVydache({ salary, bonusPercent, salesSum, bonusMade, madeUnits }) {
   const bonus = kop((Math.max(0, num(salesSum)) * Math.max(0, num(bonusPercent))) / 100)
-  return { salary: kop(Math.max(0, num(salary))), bonus, total: kop(Math.max(0, num(salary)) + bonus) }
+  const bonusVypusk = kop(Math.max(0, num(madeUnits)) * Math.max(0, num(bonusMade)))
+  return {
+    salary: kop(Math.max(0, num(salary))),
+    bonus,
+    bonusVypusk,
+    total: kop(Math.max(0, num(salary)) + bonus + bonusVypusk),
+  }
 }
 
 // Месяц по таджикскому времени: начало и конец как моменты. key — «2026-10»

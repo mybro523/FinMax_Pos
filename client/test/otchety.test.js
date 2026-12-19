@@ -177,8 +177,8 @@ test('сверка: период в прошлом — движения посл
 test('зарплата: оклад + процент от продаж сотрудника за месяц', () => {
   const s = prodazhiSotrudnika(sales, 'u1', okt.from, okt.to)
   assert.equal(s, 230, 'чек сентября в октябрьский бонус не входит')
-  assert.deepEqual(zarplataKVydache({ salary: 3000, bonusPercent: 2, salesSum: 45000 }), { salary: 3000, bonus: 900, total: 3900 })
-  assert.deepEqual(zarplataKVydache({ salary: 0, bonusPercent: 2.5, salesSum: 333 }), { salary: 0, bonus: 8.33, total: 8.33 })
+  assert.deepEqual(zarplataKVydache({ salary: 3000, bonusPercent: 2, salesSum: 45000 }), { salary: 3000, bonus: 900, bonusVypusk: 0, total: 3900 })
+  assert.deepEqual(zarplataKVydache({ salary: 0, bonusPercent: 2.5, salesSum: 333 }), { salary: 0, bonus: 8.33, bonusVypusk: 0, total: 8.33 })
   assert.equal(prodazhiSotrudnika(sales, '', okt.from, okt.to), 0)
 })
 

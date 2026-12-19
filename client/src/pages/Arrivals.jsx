@@ -15,6 +15,7 @@ import { fmtDateTime } from '../lib/time'
 import { useT } from '../lib/i18n'
 import KameraKnopka from '../components/KameraKnopka'
 import { poiskZapros, kodyPodhodyat, shtrihkodyPoId } from '../lib/poisk'
+import { normalizeScan } from '../lib/scan'
 import NumberInput from '../components/NumberInput'
 import ExportPechat, { PrintSheet } from '../components/ExportPechat'
 import { skachatXlsx } from '../lib/excel'
@@ -106,7 +107,8 @@ export default function Arrivals() {
   const skladRows = useMemo(() => (skladMove ? skladPoTovaram(skladBatches, products) : []), [skladMove, skladBatches, products])
   const svoySklad = skladMove && !!st.svoySklad
   // «Склад → Приход на склад» открывает новое поступление с «Куда: Склад» (?kuda=sklad);
-  // «Товары → Добавить товар» (1.8.17) — сразу форму нового товара (?nov=1)
+  // «Товары → Добавить товар» (1.8.17) — сразу форму нового товара (?nov=1);
+  // «Отложенные штрихкоды → Завести товар» (1.8.42) — туда же, но с вписанным кодом (?nov=1&code=...)
   const location = useLocation()
   const navigate = useNavigate()
   useEffect(() => {
@@ -123,9 +125,12 @@ export default function Arrivals() {
       // «Сырьё → Добавить сырьё» (1.8.30) ведёт в свою вкладку: товар заведётся сырьём.
       // Накладные меняем местами ДО того, как кладём форму, иначе её бы сразу отложило
       const vSyrio = params.get('syrio') === '1' && rawOn
+      // Код из «Отложенных штрихкодов» (1.8.42): становится в поле «Штрих-код | Код»,
+      // остаётся вписать название и цены. Сам отложенный код уйдёт, когда товар заведётся
+      const kod = normalizeScan(params.get('code') || '')
       if (can('products.create')) {
         setRejim(vSyrio ? 'syrio' : 'tovar')
-        setPrihod({ tab: vSyrio ? 'newRaw' : 'new', sub: 'add', svoySklad: false, form: { ...blankForm(), nov: true, novRaw: vSyrio } })
+        setPrihod({ tab: vSyrio ? 'newRaw' : 'new', sub: 'add', svoySklad: false, form: { ...blankForm(), nov: true, novRaw: vSyrio, code: kod } })
       }
       navigate('/arrivals', { replace: true })
     }

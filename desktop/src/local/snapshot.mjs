@@ -229,13 +229,13 @@ function applyStaff(db, staff, full) {
   if (full) q(db, 'DELETE FROM staff').run()
   const insert = q(
     db,
-    'INSERT OR REPLACE INTO staff (id, name, fullName, role, active, salaryC, bonusBp, salaryDay, createdAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+    'INSERT OR REPLACE INTO staff (id, name, fullName, role, active, salaryC, bonusBp, bonusMadeC, salaryDay, createdAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
   )
   for (const u of staff.upsert) {
     if (!u || typeof u.id !== 'string') continue
     insert.run(
       u.id, String(u.name ?? ''), String(u.fullName ?? ''), String(u.role || 'cashier'), u.active === false ? 0 : 1,
-      cents(u.salary), cents(u.bonusPercent), Math.min(28, Math.max(1, Math.trunc(Number(u.salaryDay) || 1))), isoOrNull(u.createdAt) || '',
+      cents(u.salary), cents(u.bonusPercent), cents(u.bonusMade), Math.min(28, Math.max(1, Math.trunc(Number(u.salaryDay) || 1))), isoOrNull(u.createdAt) || '',
     )
   }
   for (const id of staff.remove) q(db, 'DELETE FROM staff WHERE id = ?').run(id)

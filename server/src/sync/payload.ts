@@ -924,12 +924,14 @@ export function parseUserCreate(p: any, now?: number) {
     fullName: printable(text(u.fullName, 120).trim(), 'ФИО'),
     salary: money(u.salary ?? 0, 'оклад'),
     bonusPercent: percent(u.bonusPercent ?? 0, 'бонус'),
+    // Бонус за изготовленную штуку (1.8.42) — деньги, а не процент
+    bonusMade: money(u.bonusMade ?? 0, 'бонус за изготовление'),
     salaryDay: salaryDayOf(u.salaryDay),
     createdAt: when(u.createdAt, 'сотрудник', now),
   }
 }
 
-export const USER_EDIT_FIELDS = ['name', 'active', 'roleId', 'fullName', 'salary', 'bonusPercent', 'salaryDay'] as const
+export const USER_EDIT_FIELDS = ['name', 'active', 'roleId', 'fullName', 'salary', 'bonusPercent', 'bonusMade', 'salaryDay'] as const
 export function parseUserUpdate(p: any, now?: number) {
   const root = obj(p, 'правка сотрудника')
   const src = root.set || {}
@@ -940,6 +942,7 @@ export function parseUserUpdate(p: any, now?: number) {
   if (has(src, 'fullName')) set.fullName = printable(text(src.fullName, 120).trim(), 'ФИО')
   if (has(src, 'salary')) set.salary = money(src.salary, 'оклад')
   if (has(src, 'bonusPercent')) set.bonusPercent = percent(src.bonusPercent, 'бонус')
+  if (has(src, 'bonusMade')) set.bonusMade = money(src.bonusMade, 'бонус за изготовление')
   if (has(src, 'salaryDay')) set.salaryDay = salaryDayOf(src.salaryDay)
   return {
     id: id(root.id, 'сотрудник'),

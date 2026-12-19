@@ -4903,3 +4903,13 @@ tr.inv-last > td:first-child { box-shadow: inset 3px 0 0 var(--gold); }
   /* Подсказка «Магазин, владелец, телефон — для себя» на 320 px целиком влезает только так */
   .kody-modal #lic-note::placeholder { font-size: 12.5px; }
 }
+
+/* ── Пин-код владельца на кассе (1.8.42) ── */
+/* Окно встаёт посреди экрана, а поле — крупное: пин набирают быстро, часто не глядя,
+   и мелкое поле на кассовом мониторе за прилавком попросту не видно */
+.pin-input {
+  font-size: 26px;
+  letter-spacing: 10px;
+  text-align: center;
+  font-weight: 700;
+}

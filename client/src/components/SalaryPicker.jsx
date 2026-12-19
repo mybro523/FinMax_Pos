@@ -8,7 +8,7 @@ import { fmtDate, dayKey } from '../lib/time'
 import { useDeepPeriod } from './Period'
 import {
   mesyac, poslednieMesyacy, prodazhiSotrudnika, zarplataKVydache, vydachiZaMesyac, ostatokZarplaty,
-  periodZarplaty, dniKMomentam, periodVeren, denText,
+  periodZarplaty, dniKMomentam, periodVeren, denText, vypuskSotrudnika,
 } from '../lib/otchety'
 
 // ── Кому выдаём зарплату ──
@@ -107,12 +107,24 @@ export default function SalaryPicker({ employeeId, setEmployeeId, month, setMont
   const idet = perOk && pt >= dayKey() // период ещё идёт: продажи — по сегодня
 
   const salesCached = useCollection('sales')
-  const { deep, loading } = useDeepPeriod(['sales'], range)
+  // ── Бонус за изготовление (1.8.42) ──
+  // Второе слагаемое бонуса: сомони за каждую выпущенную штуку. Выпуски берём за тот же
+  // период, что и продажи. Модуль «Производство» выключен — их нет, и бонуса тоже
+  const proizvOn = useModul('proizvodstvo')
+  const vypuskiCached = useCollection('productions')
+  const { deep, loading } = useDeepPeriod(proizvOn ? ['sales', 'productions'] : ['sales'], range)
   const sales = deep.sales || salesCached
+  const vypuski = useMemo(() => (proizvOn ? deep.productions || vypuskiCached : []), [proizvOn, deep.productions, vypuskiCached])
+  // Весовой товар выпускают граммами — переводим их в килограммы по карточке
+  const tovary = useCollection('products')
+  const byId = useMemo(() => new Map((tovary || []).map((x) => [x.id, x])), [tovary])
   const { expenses, loading: loadingEx } = useVydachi(month)
 
   const salesSum = emp && perOk ? prodazhiSotrudnika(sales, emp.id, range.from, range.to) : 0
-  const calc = emp && perOk ? zarplataKVydache({ salary: emp.salary, bonusPercent: emp.bonusPercent, salesSum }) : null
+  const madeUnits = emp && perOk ? vypuskSotrudnika(vypuski, emp.id, range.from, range.to, byId) : 0
+  const calc = emp && perOk
+    ? zarplataKVydache({ salary: emp.salary, bonusPercent: emp.bonusPercent, salesSum, bonusMade: emp.bonusMade, madeUnits })
+    : null
   // Что уже выдано за этот месяц и сколько осталось
   const vydachi = emp ? vydachiZaMesyac(expenses, emp.id, month) : []
   const vydano = kop(vydachi.reduce((a, e) => a + (Number(e.amount) || 0), 0))
@@ -194,6 +206,10 @@ export default function SalaryPicker({ employeeId, setEmployeeId, month, setMont
         <div className="salary-calc">
           <span>{t('Оклад')} <b>{money(calc.salary)}</b></span>
           <span> + {t('бонус')} {String(emp.bonusPercent).replace('.', ',')}% {t('от продаж с')} {denText(pf)} {t('по')} {denText(pt)} ({money(salesSum)}) = <b>{money(calc.bonus)}</b></span>
+          {/* Бонус за изготовление показываем, только когда он есть: у продавца строка лишняя (1.8.42) */}
+          {calc.bonusVypusk > 0 && (
+            <span data-testid="salary-vypusk"> + {t('за изготовление')}: {String(madeUnits).replace('.', ',')} × {money(emp.bonusMade)} = <b>{money(calc.bonusVypusk)}</b></span>
+          )}
           <span className="salary-total"> → {t('к выдаче')} <b>{money(calc.total)}</b></span>
           {loading && <span className="tag-cat"> · {t('загружаем продажи…')}</span>}
           {idet && Number(emp.bonusPercent) > 0 && <div className="tag-cat">{t('Период ещё идёт — продажи посчитаны по сегодняшний день.')}</div>}

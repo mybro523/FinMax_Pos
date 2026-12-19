@@ -31,7 +31,7 @@ import {
   piecePrice, ownPiece, pieceChanged, discCost, n2, pct, num, packFromField, packField, withPack, packChanged, packAsk, kop,
   rateNum, tjsToUsd, usdPriceChanged,
 } from '../../lib/prihod'
-import { usePrihod, setPrihod, setForm, setPay, resetDraft, blankForm, setCur, setRate, setUsdPrice, setUsdRetail } from './store'
+import { usePrihod, getPrihod, setPrihod, setForm, setPay, resetDraft, blankForm, setCur, setRate, setUsdPrice, setUsdRetail } from './store'
 import { SupplierPick } from './SupplierPick'
 import ProductPick, { kPolyuShtrihkoda } from './ProductPick'
 
@@ -109,6 +109,14 @@ export default function NewArrival({ products, suppliers, onSaved, raw = false, 
       el.select?.()
     }
   }, [focusQty])
+
+  // ── Пришли из «Отложенных штрихкодов» (1.8.42) ──
+  // Код уже вписан — курсор нужен в «Наименование», а не в поле кода: вписывать там
+  // нечего, а сканер в этот раз не стреляет. Один раз, при открытии вкладки
+  useEffect(() => {
+    const f = getPrihod().form
+    if (f.nov && String(f.code || "").trim() && !String(f.q || "").trim()) setTimeout(() => nameRef.current?.focus(), 0)
+  }, [])
 
   // Подсветка строки, которую только что добавили или нашли сканером, — на миг
   useEffect(() => {
@@ -357,6 +365,14 @@ export default function NewArrival({ products, suppliers, onSaved, raw = false, 
     setForm({ mk: v, ...(p !== null ? { price: String(p), ...usd } : {}) })
   }
 
+  // ── Вся накладная — свои изделия (1.8.42) ──
+  // Торт делают из своего сырья: поставщику за него не платят, и сумма накладной — ноль.
+  // Спрашивать «чем заплатили» тут не о чем. Хватит одной покупной строки — и вопрос
+  // возвращается: за неё деньги отдают. Товар ищем в общем списке (там и сырьё), а
+  // пометка строки выручает, пока только что заведённый товар не дошёл до списка
+  const svoyaStroka = (l) => l.svoy === true || (!!l.productId && madeAhead(vseTovary.find((p) => p.id === l.productId)))
+  const vsyoSvoyo = rawOn && lines.length > 0 && lines.every(svoyaStroka)
+
   // ── В таблицу ──
   function commit() {
     if (!draft) {
@@ -366,7 +382,7 @@ export default function NewArrival({ products, suppliers, onSaved, raw = false, 
     if (nov) return commitNew()
     // У своего товара цены поставщика нет — в строке стоит ноль, а себестоимость
     // посчитает сервер (или касса без связи) по снятым партиям сырья (1.8.36)
-    const draftLine = svoyTovar ? { ...draft, base: '0', usd: '', disc: '' } : draft
+    const draftLine = svoyTovar ? { ...draft, base: '0', usd: '', disc: '', svoy: true } : draft
     const problem = lineProblem(draftLine)
     if (problem) return toast(`«${draft.name}»: ${tr(problem)}`, 'err')
     const l = { ...draftLine, mk: null }
@@ -473,6 +489,9 @@ export default function NewArrival({ products, suppliers, onSaved, raw = false, 
         // Свой товар: цены поставщика нет — в строке ноль, себестоимость считается по сырью
         base: svoyNov ? '0' : form.base,
         disc: svoyNov ? '' : form.disc,
+        // Своё изделие (1.8.42): по этой пометке накладная из одних таких строк
+        // не спрашивает, чем заплатили поставщику, — платить не за что
+        ...(svoyNov ? { svoy: true } : {}),
         price: form.price,
         expiryDate: form.expiryDate,
       }
@@ -1099,7 +1118,7 @@ export default function NewArrival({ products, suppliers, onSaved, raw = false, 
         {sub === 'sel' && <SelectedPanel lines={lines} checked={checked} dialog={dialog} />}
 
         {sub === 'finish' && (
-          <FinishPanel suppliers={suppliers} sup={sup} total={s.total} lines={lines} dialog={dialog} toast={toast} onSaved={onSaved} editLine={editLine} />
+          <FinishPanel suppliers={suppliers} sup={sup} total={s.total} lines={lines} dialog={dialog} toast={toast} onSaved={onSaved} editLine={editLine} vsyoSvoyo={vsyoSvoyo} />
         )}
       </section>
 
@@ -1325,7 +1344,7 @@ function SelectedPanel({ lines, checked, dialog }) {
 }
 
 // ── Сохранить поступление: поставщик, чем заплатили, «Оприходовать» ──
-function FinishPanel({ suppliers, sup, total, lines, dialog, toast, onSaved, editLine }) {
+function FinishPanel({ suppliers, sup, total, lines, dialog, toast, onSaved, editLine, vsyoSvoyo }) {
   const t = useT()
   const can = useCan()
   const st = usePrihod()
@@ -1357,11 +1376,15 @@ function FinishPanel({ suppliers, sup, total, lines, dialog, toast, onSaved, edi
     }
     // Долларовые строки без курса: цены в сомони не посчитать — приход не проводим
     if (estUsdLines && !kurs) return toast(tr('Укажите курс доллара'), 'err')
-    if (!method) return toast(tr('Выберите, чем заплатили поставщику'), 'err')
-    if ((method === 'cash' || method === 'debt') && !sup) return toast(tr('Для этого способа выберите поставщика из справочника'), 'err')
-    const debt = method === 'debt' ? Math.max(0, total - Math.max(0, Number(paid) || 0)) : 0
-    const paidNow = method === 'debt' ? Math.min(Math.max(0, Number(paid) || 0), total) : 0
-    const paidCash = method === 'cash' ? total : fromCash ? paidNow : 0
+    // Накладная из одних своих изделий (1.8.42): платить поставщику не за что — способ
+    // оплаты не спрашиваем и на сервер отправляем пустым. Деньги из кассы при этом не
+    // берутся и долг не заводится: сырьё уже оплачено, когда его покупали
+    if (!vsyoSvoyo && !method) return toast(tr('Выберите, чем заплатили поставщику'), 'err')
+    const sposob = vsyoSvoyo ? '' : method
+    if ((sposob === 'cash' || sposob === 'debt') && !sup) return toast(tr('Для этого способа выберите поставщика из справочника'), 'err')
+    const debt = sposob === 'debt' ? Math.max(0, total - Math.max(0, Number(paid) || 0)) : 0
+    const paidNow = sposob === 'debt' ? Math.min(Math.max(0, Number(paid) || 0), total) : 0
+    const paidCash = sposob === 'cash' ? total : sposob === 'debt' && fromCash ? paidNow : 0
     if (paidCash > 0 && !tills.length) return toast(tr('Нет открытой смены — из кассы взять нечего.'), 'err')
     try {
       // Мгновенно: склад пополняется сразу; при ошибке сети — откат и сообщение
@@ -1369,7 +1392,7 @@ function FinishPanel({ suppliers, sup, total, lines, dialog, toast, onSaved, edi
       const naSklad = st.kuda === 'sklad' && can('sklad.view')
       receiveArrival({
         ...(naSklad ? { place: 'sklad' } : {}),
-        payMethod: method,
+        payMethod: sposob,
         paidCash,
         shiftId: paidCash > 0 ? sourceId || '' : '',
         supplier: sup?.name || '',
@@ -1411,7 +1434,13 @@ function FinishPanel({ suppliers, sup, total, lines, dialog, toast, onSaved, edi
             tour="af.supplier"
             canAdd={can('suppliers.edit')}
           />
-          <PayBlock tills={tills} total={total} canDebt={can('arrivals.debt')} tour="af.credit" />
+          {vsyoSvoyo ? (
+            <div className="note info" data-testid="prh-svoyo" style={{ margin: '4px 0' }}>
+              {t('Это свои изделия: поставщику платить не за что — спишется сырьё по техкарте.')}
+            </div>
+          ) : (
+            <PayBlock tills={tills} total={total} canDebt={can('arrivals.debt')} tour="af.credit" />
+          )}
           {/* Куда кладётся товар (1.8.0): в магазин — на продажу; на склад — в запас */}
           <KudaBlock />
         </div>

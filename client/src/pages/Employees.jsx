@@ -11,11 +11,11 @@ import { monthName, useVydachi } from '../components/SalaryPicker'
 import { api } from '../db/api'
 import { onChanged, money, useCollection, useConnection } from '../db/store'
 import { useAuth, getUser } from '../db/auth'
-import { useRouteOn } from '../lib/useModul'
+import { useRouteOn, useModul } from '../lib/useModul'
 import { skachatXlsx } from '../lib/excel'
 import {
   mesyac, poslednieMesyacy, prodazhiSotrudnika, zarplataKVydache, vydanoZaMesyac, ostatokZarplaty,
-  periodZarplaty, dniKMomentam, denText,
+  periodZarplaty, dniKMomentam, denText, vypuskSotrudnika,
 } from '../lib/otchety'
 import { fmtDate } from '../lib/time'
 import { useT } from '../lib/i18n'
@@ -34,6 +34,21 @@ import { OWNER_ROLE_ID } from '../lib/permissions'
 // в «Расходы», где зарплата этому сотруднику за этот месяц уже выбрана.
 
 const pct = (v) => `${String(Number(v) || 0).replace('.', ',')}%`
+
+// ── Ячейка «Бонус» (1.8.42) ──
+// Бонусов стало два: процент от продаж и сумма за изготовленную штуку. Показываем те,
+// что заданы; нет ни одного — прочерк. Отдельной колонки не заводим: таблица и так широкая
+function BonusCell({ u, t }) {
+  const pc = Number(u.bonusPercent) || 0
+  const md = Number(u.bonusMade) || 0
+  if (!pc && !md) return <td className="num" data-label={t('Бонус')}><span className="tag-cat">—</span></td>
+  return (
+    <td className="num" data-label={t('Бонус')}>
+      {pc > 0 ? pct(pc) : null}
+      {md > 0 ? <div className="tag-cat" data-testid="emp-bonus-made">{money(md)} {t('за изготовленную штуку')}</div> : null}
+    </td>
+  )
+}
 const DAY = 86400000
 
 export default function Employees() {
@@ -55,8 +70,17 @@ export default function Employees() {
   // нужны с начала месяца по 27-е число следующего
   const range = useMemo(() => ({ from: mesyac(month).from, to: new Date(mesyac(month).to.getTime() + 28 * DAY) }), [month])
   const salesCached = useCollection('sales')
-  const { deep } = useDeepPeriod(['sales'], range)
+  // ── Бонус за изготовление (1.8.42) ──
+  // Считается по выпускам: приход своего товара и есть выпуск (1.8.36). Модуль
+  // «Производство» выключен — выпусков нет вовсе, и бонуса за них тоже
+  const proizvOn = useModul('proizvodstvo')
+  const vypuskiCached = useCollection('productions')
+  const { deep } = useDeepPeriod(proizvOn ? ['sales', 'productions'] : ['sales'], range)
   const sales = deep.sales || salesCached
+  const vypuski = useMemo(() => (proizvOn ? deep.productions || vypuskiCached : []), [proizvOn, deep.productions, vypuskiCached])
+  // Весовой товар выпускают граммами — по карточке переводим их в килограммы
+  const products = useCollection('products')
+  const byId = useMemo(() => new Map((products || []).map((p) => [p.id, p])), [products])
   const { expenses } = useVydachi(month)
   // Чеки и выдачи зарплаты ссылаются на сотрудника в схеме магазина (userId), а не
   // на учётную запись входа (id) — считаем по нему
@@ -68,12 +92,13 @@ export default function Employees() {
       const per = periodZarplaty(month, u.salaryDay)
       const r = dniKMomentam(per.from, per.to)
       const salesSum = uid ? prodazhiSotrudnika(sales, uid, r.from, r.to) : 0
-      const nachisleno = zarplataKVydache({ salary: u.salary, bonusPercent: u.bonusPercent, salesSum }).total
+      const madeUnits = uid ? vypuskSotrudnika(vypuski, uid, r.from, r.to, byId) : 0
+      const nachisleno = zarplataKVydache({ salary: u.salary, bonusPercent: u.bonusPercent, salesSum, bonusMade: u.bonusMade, madeUnits }).total
       const vydano = uid ? vydanoZaMesyac(expenses, uid, month) : 0
-      m.set(u.id, { per, salesSum, nachisleno, vydano, ...ostatokZarplaty(nachisleno, vydano) })
+      m.set(u.id, { per, salesSum, madeUnits, nachisleno, vydano, ...ostatokZarplaty(nachisleno, vydano) })
     }
     return m
-  }, [list, sales, expenses, month])
+  }, [list, sales, vypuski, byId, expenses, month])
   // В таблице зарплаты — те, кому есть что начислить или кому уже выдавали
   const zpList = list.filter((u) => {
     const z = zp.get(u.id)
@@ -190,6 +215,7 @@ export default function Employees() {
     { header: t('Роль'), key: 'role', width: 16 },
     { header: t('Оклад'), key: 'salary', width: 13, money: true },
     { header: t('Бонус, %'), key: 'bonus', width: 10, num: true },
+    { header: t('Бонус за штуку'), key: 'bonusMade', width: 14, money: true },
     { header: t('Бонус за дни'), key: 'days', width: 24 },
     { header: t('Начислено'), key: 'nachisleno', width: 14, money: true },
     { header: t('Выдано'), key: 'vydano', width: 14, money: true },
@@ -200,7 +226,7 @@ export default function Employees() {
     const z = zp.get(u.id) || { nachisleno: 0, vydano: 0, ostalos: 0, pereplata: 0 }
     return {
       login: u.name, fio: u.fullName || '', role: roleName(u),
-      salary: Number(u.salary) || 0, bonus: Number(u.bonusPercent) || 0,
+      salary: Number(u.salary) || 0, bonus: Number(u.bonusPercent) || 0, bonusMade: Number(u.bonusMade) || 0,
       days: z.per ? `${denText(z.per.from)} – ${denText(z.per.to)}` : '',
       nachisleno: z.nachisleno, vydano: z.vydano, ostalos: z.pereplata > 0 ? -z.pereplata : z.ostalos,
       status: u.active ? t('активен') : t('заблокирован'),
@@ -271,7 +297,7 @@ export default function Employees() {
                     )}
                   </td>
                   <td className="num" data-label={t('Оклад')} data-tour="emp.salary">{Number(u.salary) > 0 ? money(u.salary) : <span className="tag-cat">—</span>}</td>
-                  <td className="num" data-label={t('Бонус')}>{Number(u.bonusPercent) > 0 ? pct(u.bonusPercent) : <span className="tag-cat">—</span>}</td>
+                  <BonusCell u={u} t={t} />
                   <td className="tag-cat" data-label={t('Добавлен')}>{u.createdAt ? fmtDate(u.createdAt) : '—'}</td>
                   <td className="cell-state" data-label={t('Статус')}>{u.active ? <span className="badge ok">{t('активен')}</span> : <span className="badge debt">{t('заблокирован')}</span>}</td>
                   <td className="num cell-actions" style={{ whiteSpace: 'nowrap' }}>
@@ -308,7 +334,11 @@ export default function Employees() {
           <select id="empMonth" value={month} onChange={(e) => setMonth(e.target.value)} aria-label={t('Месяц')}>
             {months.map((m) => <option key={m} value={m}>{monthName(m, t)}</option>)}
           </select>
-          <span className="tag-cat">{t('Начислено — оклад и бонус от продаж за месяц. Выдают в «Расходах» со статьёй «Зарплата», можно частями.')}</span>
+          {/* Где выпускают продукцию, в «Начислено» входит и бонус за изготовление (1.8.42):
+              иначе владелец искал бы, откуда взялись лишние 50 сомони */}
+          <span className="tag-cat">{proizvOn
+            ? t('Начислено — оклад, бонус от продаж и бонус за изготовление за месяц. Выдают в «Расходах» со статьёй «Зарплата», можно частями.')
+            : t('Начислено — оклад и бонус от продаж за месяц. Выдают в «Расходах» со статьёй «Зарплата», можно частями.')}</span>
         </div>
         <div className="table-cards-wrap" style={{ overflowX: 'auto' }}>
           <table className="table-cards emp-table">
@@ -324,7 +354,7 @@ export default function Employees() {
                 <tr key={u.id}>
                   <td className="cell-main"><b>{u.fullName || u.name}</b>{u.fullName ? <div className="tag-cat">{u.name}</div> : null}</td>
                   <td className="num" data-label={t('Оклад')}>{Number(u.salary) > 0 ? money(u.salary) : <span className="tag-cat">—</span>}</td>
-                  <td className="num" data-label={t('Бонус')}>{Number(u.bonusPercent) > 0 ? pct(u.bonusPercent) : <span className="tag-cat">—</span>}</td>
+                  <BonusCell u={u} t={t} />
                   <td className="num" data-label={t('Продажи за его месяц')}>
                     {zp.get(u.id)?.salesSum > 0 ? money(zp.get(u.id).salesSum) : <span className="tag-cat">—</span>}
                     {zp.get(u.id)?.per && <div className="tag-cat">{denText(zp.get(u.id).per.from, true)} – {denText(zp.get(u.id).per.to, true)}</div>}
@@ -393,9 +423,12 @@ function ZpCells({ z, employeeId, month }) {
   )
 }
 
-// Оклад и бонус — общие поля обеих форм
-function PayFields({ salary, setSalary, bonus, setBonus, day, setDay, idPrefix }) {
+// Оклад и бонусы — общие поля обеих форм
+function PayFields({ salary, setSalary, bonus, setBonus, made, setMade, day, setDay, idPrefix }) {
   const t = useT()
+  // Бонус за изготовление (1.8.42) — только там, где что-то выпускают: без модуля
+  // «Производство» выпусков не бывает, и поле обещало бы деньги, которых не начислят
+  const proizvOn = useModul('proizvodstvo')
   return (
     <>
       <div className="row">
@@ -411,6 +444,17 @@ function PayFields({ salary, setSalary, bonus, setBonus, day, setDay, idPrefix }
       <div className="tag-cat" style={{ marginTop: -6, marginBottom: 12 }}>
         {t('Бонус — процент от суммы его продаж за месяц. Зарплату к выдаче программа посчитает сама в разделе «Расходы».')}
       </div>
+      {proizvOn && (
+        <>
+          <div className="field">
+            <label htmlFor={`${idPrefix}-made`}>{t('Бонус за изготовленную штуку (сомони)')}</label>
+            <NumberInput id={`${idPrefix}-made`} data-testid={`${idPrefix}-made`} value={made} placeholder="0" onChange={(e) => setMade(e.target.value)} />
+          </div>
+          <div className="tag-cat" style={{ marginTop: -6, marginBottom: 12 }}>
+            {t('Столько он получит за каждую изготовленную штуку: сделал 10 тортов по 5 сомони — 50 сомони к зарплате. Считается по выпускам за его месяц; у весового товара — за килограмм.')}
+          </div>
+        </>
+      )}
       <div className="field" data-tour="emp.salary-day">
         <label htmlFor={`${idPrefix}-day`}>{t('Его месяц зарплаты начинается с')}</label>
         <select id={`${idPrefix}-day`} value={day} onChange={(e) => setDay(e.target.value)}>
@@ -428,9 +472,9 @@ function PayFields({ salary, setSalary, bonus, setBonus, day, setDay, idPrefix }
   )
 }
 
-const payProblem = (salary, bonus, t) => {
+const payProblem = (salary, bonus, made, t) => {
   if (Number(bonus) > 100) return t('Бонус — не больше 100%')
-  if (Number(salary) < 0 || Number(bonus) < 0) return t('Оклад и бонус не бывают меньше нуля')
+  if (Number(salary) < 0 || Number(bonus) < 0 || Number(made) < 0) return t('Оклад и бонус не бывают меньше нуля')
   return ''
 }
 
@@ -448,13 +492,15 @@ function AddEmployee({ roles, onDone, onClose }) {
   const [roleId, setRoleId] = useState(cashier?.id || roles.find((r) => r.id !== OWNER_ROLE_ID)?.id || '')
   const [salary, setSalary] = useState('')
   const [bonus, setBonus] = useState('')
+  // Бонус за изготовленную штуку, сомони (1.8.42)
+  const [made, setMade] = useState('')
   const [day, setDay] = useState('1')
   const [saving, setSaving] = useState(false)
 
   async function submit() {
     if (!name.trim()) return toast(t('Введите логин'), 'err')
     if (password.length < 6) return toast(t('Пароль — не короче 6 символов'), 'err')
-    const bad = payProblem(salary, bonus, t)
+    const bad = payProblem(salary, bonus, made, t)
     if (bad) return toast(bad, 'err')
     setSaving(true)
     try {
@@ -465,6 +511,7 @@ function AddEmployee({ roles, onDone, onClose }) {
         fullName: fullName.trim(),
         salary: Number(salary) || 0,
         bonusPercent: Number(bonus) || 0,
+        bonusMade: Number(made) || 0,
         salaryDay: Number(day) || 1,
       })
       onDone(u)
@@ -495,7 +542,7 @@ function AddEmployee({ roles, onDone, onClose }) {
           {roles.map((r) => <option key={r.id} value={r.id}>{r.name}{r.description ? ` — ${r.description}` : ''}</option>)}
         </select>
       </div>
-      <PayFields salary={salary} setSalary={setSalary} bonus={bonus} setBonus={setBonus} day={day} setDay={setDay} idPrefix="emp" />
+      <PayFields salary={salary} setSalary={setSalary} bonus={bonus} setBonus={setBonus} made={made} setMade={setMade} day={day} setDay={setDay} idPrefix="emp" />
       <div className="modal-actions">
         <button className="btn ghost" onClick={onClose} disabled={saving}>{t('Отмена')}</button>
         <button className="btn" onClick={submit} disabled={saving}>{saving ? t('Сохранение…') : t('Добавить')}</button>
@@ -511,11 +558,12 @@ function EditEmployee({ user, onDone, onClose }) {
   const [fullName, setFullName] = useState(user.fullName || '')
   const [salary, setSalary] = useState(Number(user.salary) > 0 ? String(user.salary) : '')
   const [bonus, setBonus] = useState(Number(user.bonusPercent) > 0 ? String(user.bonusPercent) : '')
+  const [made, setMade] = useState(Number(user.bonusMade) > 0 ? String(user.bonusMade) : '')
   const [day, setDay] = useState(String(Number(user.salaryDay) || 1))
   const [saving, setSaving] = useState(false)
 
   async function submit() {
-    const bad = payProblem(salary, bonus, t)
+    const bad = payProblem(salary, bonus, made, t)
     if (bad) return toast(bad, 'err')
     setSaving(true)
     try {
@@ -523,6 +571,7 @@ function EditEmployee({ user, onDone, onClose }) {
         fullName: fullName.trim(),
         salary: Number(salary) || 0,
         bonusPercent: Number(bonus) || 0,
+        bonusMade: Number(made) || 0,
         salaryDay: Number(day) || 1,
       })
       onDone(u)
@@ -539,7 +588,7 @@ function EditEmployee({ user, onDone, onClose }) {
         <label htmlFor="emp-edit-fio">{t('ФИО сотрудника')}</label>
         <input id="emp-edit-fio" value={fullName} maxLength={120} autoFocus onChange={(e) => setFullName(e.target.value)} placeholder={t('напр. Каримов Фарход Аминович')} />
       </div>
-      <PayFields salary={salary} setSalary={setSalary} bonus={bonus} setBonus={setBonus} day={day} setDay={setDay} idPrefix="emp-edit" />
+      <PayFields salary={salary} setSalary={setSalary} bonus={bonus} setBonus={setBonus} made={made} setMade={setMade} day={day} setDay={setDay} idPrefix="emp-edit" />
       <div className="modal-actions">
         <button className="btn ghost" onClick={onClose} disabled={saving}>{t('Отмена')}</button>
         <button className="btn" onClick={submit} disabled={saving}>{saving ? t('Сохранение…') : t('Сохранить')}</button>

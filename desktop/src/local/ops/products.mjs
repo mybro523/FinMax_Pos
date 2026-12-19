@@ -22,6 +22,7 @@ import { move, productById, unitsOf } from '../stock.mjs'
 import { isoOrNull } from '../time.mjs'
 import { uppOf } from '../units.mjs'
 import { reorderProducts } from '../snapshot.mjs'
+import { zabytOtlozhennyy } from './deferred.mjs'
 
 // Касса магазина без интернета: остаток меняют на главном (текст — и в словаре окна)
 export const REGISTER_STOCK = 'Пересчёт и остаток товара меняют на главном компьютере магазина.'
@@ -251,6 +252,8 @@ export function createProduct(ctx, raw, opts) {
       },
       now,
     })
+    // Код ждал в «Отложенных штрихкодах» — товар появился, строку убираем (1.8.42)
+    zabytOtlozhennyy(ctx, row.barcode)
     return productView1(db, productById(db, id), now)
   })
 }

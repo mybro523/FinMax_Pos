@@ -108,9 +108,9 @@ export class ExpensesService {
     return this.prisma.user
       .findMany({
         orderBy: [{ active: 'desc' }, { name: 'asc' }],
-        select: { id: true, name: true, fullName: true, role: true, active: true, salary: true, bonusPercent: true, salaryDay: true },
+        select: { id: true, name: true, fullName: true, role: true, active: true, salary: true, bonusPercent: true, bonusMade: true, salaryDay: true },
       })
-      .then((rows) => rows.map((u) => ({ ...u, salary: Number(u.salary) || 0, bonusPercent: Number(u.bonusPercent) || 0, salaryDay: Number(u.salaryDay) || 1 })))
+      .then((rows) => rows.map((u) => ({ ...u, salary: Number(u.salary) || 0, bonusPercent: Number(u.bonusPercent) || 0, bonusMade: Number(u.bonusMade) || 0, salaryDay: Number(u.salaryDay) || 1 })))
   }
 
   async create(dto: CreateExpenseDto, userId?: string) {

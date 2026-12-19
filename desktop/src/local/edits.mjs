@@ -45,7 +45,7 @@ const COLS = {
   income_categories: ['name', 'createdAt'],
   suppliers: ['name', 'phone', 'note', 'openingDebtC', 'sDebtC', 'debtArrivals', 'createdAt'],
   // Сотрудники и роли (1.4.16)
-  staff: ['name', 'fullName', 'role', 'active', 'salaryC', 'bonusBp', 'salaryDay', 'createdAt'],
+  staff: ['name', 'fullName', 'role', 'active', 'salaryC', 'bonusBp', 'bonusMadeC', 'salaryDay', 'createdAt'],
   team_accounts: ['login', 'role', 'roleId', 'roleName', 'active', 'userId', 'createdAt', 'ord'],
   team_roles: ['name', 'description', 'system', 'permissions', 'createdAt', 'ord'],
 }

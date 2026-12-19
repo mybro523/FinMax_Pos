@@ -74,6 +74,8 @@ function userView(db, a) {
     fullName: p?.fullName || '',
     salary: money2(p?.salaryC),
     bonusPercent: money2(p?.bonusBp),
+    // Бонус за изготовленную штуку (1.8.42)
+    bonusMade: money2(p?.bonusMadeC),
     salaryDay: p?.salaryDay || 1,
   }
 }
@@ -110,6 +112,7 @@ export function staffList(db) {
     active: !!u.active,
     salary: money2(u.salaryC),
     bonusPercent: money2(u.bonusBp),
+    bonusMade: money2(u.bonusMadeC),
     salaryDay: u.salaryDay || 1,
   }))
 }
@@ -129,6 +132,10 @@ function profileFrom(dto, c) {
     const v = c.num(dto.bonusPercent, 'bonusPercent', { optional: true, max: 100 })
     if (typeof v === 'number') out.bonusBp = Math.round(Math.min(100, Math.max(0, v)) * 100)
   }
+  if (dto.bonusMade !== undefined) {
+    const v = c.num(dto.bonusMade, 'bonusMade', { optional: true })
+    if (typeof v === 'number') out.bonusMadeC = Math.round(Math.max(0, v) * 100)
+  }
   if (dto.salaryDay !== undefined) {
     const v = c.int(dto.salaryDay, 'salaryDay', { optional: true, min: 1, max: 28 })
     if (typeof v === 'number') out.salaryDay = v
@@ -140,6 +147,7 @@ const profileOut = (pr) => ({
   ...(pr.fullName !== undefined ? { fullName: pr.fullName } : {}),
   ...(pr.salaryC !== undefined ? { salary: pr.salaryC / 100 } : {}),
   ...(pr.bonusBp !== undefined ? { bonusPercent: pr.bonusBp / 100 } : {}),
+  ...(pr.bonusMadeC !== undefined ? { bonusMade: pr.bonusMadeC / 100 } : {}),
   ...(pr.salaryDay !== undefined ? { salaryDay: pr.salaryDay } : {}),
 })
 
@@ -183,7 +191,7 @@ export function createUser(ctx, raw) {
     })
     recordEdit(db, {
       opId, tbl: 'staff', rowId: userId, action: 'put',
-      data: { row: { name, role: r.role, active: 1, fullName: profile.fullName ?? '', salaryC: profile.salaryC ?? 0, bonusBp: profile.bonusBp ?? 0, salaryDay: profile.salaryDay ?? 1, createdAt } },
+      data: { row: { name, role: r.role, active: 1, fullName: profile.fullName ?? '', salaryC: profile.salaryC ?? 0, bonusBp: profile.bonusBp ?? 0, bonusMadeC: profile.bonusMadeC ?? 0, salaryDay: profile.salaryDay ?? 1, createdAt } },
       now,
     })
     enqueue(db, {
@@ -193,7 +201,7 @@ export function createUser(ctx, raw) {
       payload: {
         user: {
           id, userId, name, passwordSealed: dto.passwordSealed, roleId: r.role === 'founder' ? OWNER.id : r.roleId,
-          fullName: profile.fullName ?? '', salary: (profile.salaryC ?? 0) / 100, bonusPercent: (profile.bonusBp ?? 0) / 100, salaryDay: profile.salaryDay ?? 1, createdAt,
+          fullName: profile.fullName ?? '', salary: (profile.salaryC ?? 0) / 100, bonusPercent: (profile.bonusBp ?? 0) / 100, bonusMade: (profile.bonusMadeC ?? 0) / 100, salaryDay: profile.salaryDay ?? 1, createdAt,
         },
       },
       now,

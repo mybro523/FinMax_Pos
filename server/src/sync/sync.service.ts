@@ -57,6 +57,7 @@ import { ActivityService } from '../activity/activity.service'
 import { describeOp, DOC_SECTIONS, opSectionOf } from '../activity/describe'
 import { RolesService } from '../roles/roles.service'
 import { same, stamp, stampsOfRows } from '../common/stamps'
+import { PIN_KEY } from '../shop/pin.service'
 
 // ── Обмен с кассами, которые работают без интернета ──
 //
@@ -1793,6 +1794,11 @@ export class SyncService {
     // Сколько касс магазина недавно выходили на связь: при одной кассе обмен по местной
     // сети программе не нужен, и она не открывает его вовсе
     const lanDevices = await this.prisma.device.count({ where: { lastSeenAt: { gte: new Date(Date.now() - LAN_DEVICE_DAYS * DAY) } } })
+    // ── Пин-код кассы (1.8.42) ──
+    // Отпечаток уходит только сюда, в обмен с программой: ей проверять пин без интернета,
+    // иначе кассир не убрал бы ошибочную строку в день, когда связи нет. На сайте
+    // отпечатка не бывает — там проверяет сервер (POST /shop/pos-pin/check)
+    const pinRow = await this.prisma.shopSetting.findUnique({ where: { key: PIN_KEY } })
     return {
       full: snap.full,
       // Числом в JSON такое не передать: оно больше, чем умеет JavaScript
@@ -1802,6 +1808,8 @@ export class SyncService {
       // Ключ магазина для обмена кассами по местной сети (см. lanKeyOf)
       lan: user.pharmacyId ? { key: lanKeyOf(user.pharmacyId), devices: lanDevices } : null,
       me: { ...me, tenantUserId: user.tenantUserId ?? null },
+      // Пусто — пин не задан: касса убирает строки как раньше
+      posPin: { hash: pinRow?.value || '' },
       // Судьба операций, о которых спросила касса. Нет в списке — сервер её не принимал
       ops: Object.fromEntries(
         snap.fates.map((f) => [f.id, f.status === 'ok' ? { status: 'ok', docId: f.docId } : { status: 'rejected', error: f.error }]),

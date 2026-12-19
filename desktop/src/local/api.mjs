@@ -23,6 +23,7 @@ import { listDocs, listShifts, liveDoc, WINDOW_DAYS } from './docs.mjs'
 import { createArrival } from './ops/arrival.mjs'
 import { createCustomer, payDebt } from './ops/customer.mjs'
 import { addDeferred, removeDeferred } from './ops/deferred.mjs'
+import { pinCheck, pinStatus } from './ops/pin.mjs'
 import { cashSources, createExpense, expenseCategoriesList } from './ops/expense.mjs'
 import { createIncome, incomeCategoriesList } from './ops/income.mjs'
 import { createProduction, deleteProduction } from './ops/production.mjs'
@@ -154,6 +155,11 @@ const ROUTES = [
   ['GET', /^\/product-types$/, (ctx) => productTypesList(ctx.db)],
   ['GET', /^\/customers$/, (ctx) => customersList(ctx.db)],
   ['GET', /^\/deferred$/, modul(['deferred'], (ctx) => deferredList(ctx.db))],
+  // ── Пин-код кассы (1.8.42) ──
+  // Задан ли пин и верен ли введённый — касса отвечает сама: без интернета кассир
+  // иначе не убрал бы ошибочно пробитую строку. Задаёт пин владелец на сайте
+  ['GET', /^\/shop\/pos-pin$/, (ctx) => pinStatus(ctx)],
+  ['POST', /^\/shop\/pos-pin\/check$/, (ctx) => pinCheck(ctx, ctx.body)],
   ['GET', /^\/shifts$/, (ctx) => listShifts(ctx.db, ctx.deviceId).map((s) => shiftView(ctx.db, s))],
   ['GET', /^\/sales$/, journal('sale')],
   ['GET', /^\/returns$/, journal('return')],

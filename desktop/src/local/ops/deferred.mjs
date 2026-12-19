@@ -31,6 +31,28 @@ export function addDeferred(ctx, raw) {
   })
 }
 
+// ── Товар с этим штрихкодом завели (1.8.42) ──
+// Отложенный код ждал карточки — карточка появилась, ждать больше нечего. Сервер
+// убирает такой код сам (products.service), и касса должна делать то же: иначе в
+// программе без связи код висел бы в списке, пока не сверишься с сервером.
+// Зовётся ИЗНУТРИ чужой транзакции — своей не открывает
+export function zabytOtlozhennyy(ctx, barcode) {
+  const { db, now } = ctx
+  const code = String(barcode ?? "").trim()
+  if (!code) return
+  const row = deferredByBarcode(db, code)
+  if (!row) return
+  q(db, "UPDATE deferred SET sync = 'deleted' WHERE id = ?").run(row.id)
+  // Тем же письмом, что и обычное убирание: соседние кассы в местной сети узнают о нём
+  enqueue(db, {
+    id: newId(),
+    type: 'deferred.remove',
+    accountId: ctx.user.accountId,
+    payload: { id: row.id, barcode: row.barcode },
+    now,
+  })
+}
+
 export function removeDeferred(ctx, id) {
   const { db, now } = ctx
   return inTx(db, () => {

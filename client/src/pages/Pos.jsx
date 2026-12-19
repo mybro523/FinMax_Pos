@@ -12,7 +12,8 @@ import KassaCatalog, { LIMIT } from '../components/KassaCatalog'
 import ChipsMore from '../components/ChipsMore'
 import Lightbox from '../components/Lightbox'
 import { useCollection, useFirstLoading, money, db, stockText, realId } from '../db/store'
-import { useAuth, useCan } from '../db/auth'
+import { useAuth, useCan, getUser } from '../db/auth'
+import PinPrompt, { pinZadan } from '../components/PinPrompt'
 import { useDesktopStatus } from '../db/desktopStatus'
 import { soloMessage } from '../lib/aktivaciya'
 import { isVesovoy, kgText, KG, gramsOfKg, edinica, isKg,
@@ -744,7 +745,7 @@ export default function Pos() {
     document.querySelector(`[data-line="${CSS.escape(selLine)}"]`)?.scrollIntoView({ block: 'nearest' })
   }, [selLine, cart.length])
   const changeSel = (d) => sel && changeQty(sel.productId, d)
-  const removeSel = () => sel && remove(sel.productId)
+  const removeSel = () => sel && removeSPinom(sel.productId)
   const focusCell = (cls, zapas) => {
     if (!sel) {
       toast(t('Корзина пуста — отсканируйте товар'), 'err')
@@ -974,7 +975,7 @@ export default function Pos() {
     // Весовому без мешка «упаковкой больше/меньше» означает ±1 кг; у мешка — ±1 мешок
     if (vesOnly(it)) return applyLine(id, 0, Math.max(0, lineUnits(it) + delta * KG))
     const empty = it.qty === 0 && (it.pieces || 0) === 0
-    if (delta < 0 && empty) return remove(id)
+    if (delta < 0 && empty) return removeSPinom(id)
     applyLine(id, it.qty + delta, it.pieces || 0)
   }
   // Упаковки набирают с клавиатуры (1.8.27): нужно 300 — их печатают, а не щёлкают «+»
@@ -1021,6 +1022,25 @@ export default function Pos() {
   const podpisKolva = (i) => (packLabel(i) === 'уп' ? t('Упаковок') : `${t('Кол-во')}, ${t(packLabel(i))}`)
   const remove = (id) => setCart((c) => c.filter((i) => i.productId !== id))
 
+  // ── Пин-код владельца на убирание из чека (1.8.42) ──
+  // Пробитая и убранная строка — это деньги мимо кассы: заплатили за три позиции, убрали
+  // одну, чек стал меньше. Поэтому убрать товар из чека кассир может только с ведома
+  // владельца: посреди экрана встаёт окно с пин-кодом.
+  //
+  // Закрыты все выходы, а не одна кнопка-корзина: Del, «Очистить корзину», «Отложить
+  // товар» и «минус» до нуля убирают строку ровно так же, и защита в одной двери
+  // означала бы, что остальные открыты.
+  //
+  // У владельца окна нет — он и так вправе. Пин не задан (никто его не заводил) — тоже
+  // нет: обновление не должно останавливать работу магазинов, которым это не нужно
+  const [pinFor, setPinFor] = useState(null)
+  const vladelecZaKassoy = getUser()?.role === 'founder'
+  async function sPinom(run, opts = {}) {
+    if (vladelecZaKassoy || !(await pinZadan())) return run()
+    setPinFor({ run, ...opts })
+  }
+  const removeSPinom = (id) => sPinom(() => remove(id))
+
   // ── Отложить товар (1.8.15; перенос 1.8.17) ──
   // Строка уходит из корзины в список «Отложенные товары» на устройстве (lib/otlozhennye.js):
   // не продаётся и не списывается, пока её не вернут. Сам список и возврат — в разделе
@@ -1039,7 +1059,7 @@ export default function Pos() {
     toast(`«${line.name}» ${t('отложен')}`)
     vernutKursor()
   }
-  const otlozhitSel = () => otlozhOn && sel && otlozhitTovar(sel)
+  const otlozhitSel = () => otlozhOn && sel && sPinom(() => otlozhitTovar(sel), { title: tr('Отложить товар?'), message: tr('Товар уйдёт из чека в «Отложенные товары». Это тоже убирание из чека — нужен пин-код владельца.') })
 
   // «Очистить корзину» — покупатель передумал. Сам чек остаётся открытым, пустым
   const ochistit = () => {
@@ -1794,7 +1814,7 @@ export default function Pos() {
                   <span className="tag-cat">{countText}</span>
                   {/* Стоит у самой корзины, а не рядом с «Провести продажу»: промах
                       мимо главной кнопки не должен стирать набранный чек */}
-                  <button className="btn ghost sm" disabled={paying} data-tour="pos.clear" onClick={ochistit}>
+                  <button className="btn ghost sm" disabled={paying} data-tour="pos.clear" data-testid="pos-clear" onClick={() => (cart.length ? sPinom(ochistit, { title: t('Очистить корзину?'), message: t('Из чека уйдут все товары — нужен пин-код владельца.') }) : ochistit())}>
                     {t('Очистить корзину')}
                   </button>
                 </span>
@@ -1956,11 +1976,11 @@ export default function Pos() {
                               «Отложенные штрихкоды»), не продаётся. Показываем, только если этот
                               раздел у магазина есть — иначе товар некуда вернуть (1.8.17) */}
                           {otlozhOn && (
-                            <button className="btn ghost sm icon" data-testid="pos-otlozhit" onClick={(e) => { e.stopPropagation(); otlozhitTovar(i) }} aria-label={t('Отложить товар')} title={t('Отложить товар')}>
+                            <button className="btn ghost sm icon" data-testid="pos-otlozhit" onClick={(e) => { e.stopPropagation(); sPinom(() => otlozhitTovar(i), { title: t('Отложить товар?'), message: t('Товар уйдёт из чека в «Отложенные товары». Это тоже убирание из чека — нужен пин-код владельца.') }) }} aria-label={t('Отложить товар')} title={t('Отложить товар')}>
                               <LuBookmark size={15} />
                             </button>
                           )}
-                          <button className="btn ghost sm icon" data-tour="pos.remove" onClick={() => remove(i.productId)} aria-label={t('Убрать из чека')} title={t('Убрать из чека')}>
+                          <button className="btn ghost sm icon" data-tour="pos.remove" data-testid="pos-remove" onClick={() => removeSPinom(i.productId)} aria-label={t('Убрать из чека')} title={t('Убрать из чека')}>
                             <LuTrash2 size={15} />
                           </button>
                         </td>
@@ -2320,6 +2340,15 @@ export default function Pos() {
             <button className="btn" onClick={vernutProdazhu}>{t('Вернуть в корзину')}</button>
           </div>
         </Modal>
+      )}
+      {/* Пин-код владельца: без него кассир не убирает товар из чека (1.8.42) */}
+      {pinFor && (
+        <PinPrompt
+          title={pinFor.title}
+          message={pinFor.message}
+          onOk={() => { const run = pinFor.run; setPinFor(null); run(); vernutKursor() }}
+          onClose={() => { setPinFor(null); vernutKursor() }}
+        />
       )}
       {foto && <Lightbox src={foto.image} alt={foto.name} onClose={() => setFoto(null)} />}
       {camera && (

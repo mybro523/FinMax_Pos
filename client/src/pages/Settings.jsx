@@ -32,6 +32,7 @@ import VesyPanel from '../components/VesyPanel'
 import LanPanel from '../components/LanPanel'
 import SoloKassyPanel from '../components/SoloKassyPanel'
 import LitePanel from '../components/LitePanel'
+import PinPanel from '../components/PinPanel'
 import SyncBadge from '../components/SyncBadge'
 import { isDesktop } from '../lib/desktop'
 
@@ -435,6 +436,10 @@ export default function Settings() {
               {!isDesktop && <PokupatelPanel />}
               {/* Маленькое табло покупателя на COM-порту (1.7.6) — и на сайте, и в программе */}
               <TabloPanel />
+              {/* Пин-код кассы (1.8.42): без него кассир не убирает товар из чека. Задаёт
+                  владелец, и только там, где есть сервер: у магазина без интернета настройка
+                  жила бы на одном компьютере и до касс не дошла бы */}
+              {user?.role === 'founder' && !user?.standalone && <PinPanel />}
             </>
           )}
 
