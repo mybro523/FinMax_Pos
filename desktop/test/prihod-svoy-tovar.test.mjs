@@ -149,3 +149,35 @@ test('собираемый в чеке товар приход не трогае
   assert.equal(shelf(db, 'muka'), 7000)
   assert.equal(listDocs(db, 'production', {}).length, 0)
 })
+
+// Выключенный модуль «Сырьё и состав» (1.8.44): окно техкарту не показывает и спрашивает
+// цену поставщика — значит и касса считает торт обычным покупным товаром. То же самое
+// делает сервер (server/test/prihod-svoy-tovar.test.js) — иначе обмен рассошёлся бы
+test('модуль «Сырьё и состав» выключен: торт приходуется как покупной, сырьё на месте', () => {
+  const db = pekarnya()
+  const bezSyrya = ctx(db, { user: { accountId: 'acc-1', id: 'user-1', name: 'kassir', role: 'founder', modulesOff: ['raw'] } })
+  const doc = createArrival(bezSyrya, { items: [{ productId: tortId, qty: 5, cost: 100 }] })
+
+  // Деньги в накладной есть, торт на полке, сырьё не тронуто, выпуска нет
+  assert.equal(doc.total, 500)
+  assert.equal(shelf(db, tortId), 5)
+  assert.equal(shelf(db, 'muka'), 7000)
+  assert.equal(shelf(db, 'yaico'), 30)
+  assert.equal(listDocs(db, 'production', {}).length, 0)
+  assert.equal(costC(db, tortId), 10000)
+  // Серверу уйдёт ОДНА операция — приход, без пометки «свой товар»
+  const spisok = ops(db)
+  assert.equal(spisok.filter((o) => o.type === 'production').length, 0)
+  const prihod = spisok.find((o) => o.type === 'arrival')
+  assert.equal((prihod.payload.arrival ?? prihod.payload).items[0].svoy, undefined)
+})
+
+// Тот же торт на склад: при выключенном модуле это обычный товар — запрета быть не должно
+test('модуль выключен: такой торт можно оприходовать и на склад', () => {
+  const db = pekarnya()
+  const bezSyrya = ctx(db, { user: { accountId: 'acc-1', id: 'user-1', name: 'kassir', role: 'founder', modulesOff: ['raw'] } })
+  const doc = createArrival(bezSyrya, { place: 'sklad', items: [{ productId: tortId, qty: 5, cost: 100 }] })
+  assert.equal(doc.total, 500)
+  assert.equal(skladUnitsOf(db, tortId), 5)
+  assert.equal(listDocs(db, 'production', {}).length, 0)
+})

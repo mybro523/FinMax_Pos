@@ -38,7 +38,11 @@ export class ArrivalsController {
     // Модуль «Склад» выключен у магазина (1.8.1) — товар приходит только в магазин
     if ((dto as any).place === 'sklad' && !moduleOn(u, 'sklad')) throw new ForbiddenException(MODULE_OFF)
 
-    return this.arrivals.create(dto, u?.tenantUserId)
+    // Модуль «Сырьё и состав» выключен (1.8.44) — техкарты для прихода нет, и торт
+    // приходует как обычный покупной товар. Иначе окно спрашивало бы цену поставщика
+    // (блок техкарты оно при выключенном модуле не показывает), а сервер всё равно
+    // списывал бы сырьё по техкарте и перебивал себестоимость
+    return this.arrivals.create(dto, u?.tenantUserId, moduleOn(u, 'raw'))
   }
 
   @Patch(':id')

@@ -385,7 +385,7 @@ export default function Products({ raw = false }) {
                       ) : (
                         <>
                           <span className={'badge ' + (p.stock <= p.minStock ? 'low' : 'ok')}>{stockText(p, t)}</span>
-                          {madeAhead(p) && <div className="tag-cat" title={t('Делается заранее — сырьё списывается при выпуске')}>{t('выпуск')}</div>}
+                          {madeAhead(p) && <div className="tag-cat" title={t('Делается заранее — сырьё списывается из «Сырья» при приходе')}>{t('выпуск')}</div>}
                         </>
                       )}
                     </td>

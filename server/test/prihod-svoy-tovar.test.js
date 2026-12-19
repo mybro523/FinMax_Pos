@@ -347,6 +347,32 @@ test('собираемый в чеке товар приход не трогае
   assert.equal(db.productions.length, 0)
 })
 
+// Выключенный модуль (1.8.44): окно техкарту не показывает и спрашивает цену поставщика —
+// значит и сервер обязан считать торт обычным покупным товаром, а не списывать сырьё молча
+test('модуль «Сырьё и состав» выключен: торт приходуется как покупной, сырьё на месте', async () => {
+  const { db, service } = pekarnya()
+  const arrival = await service.create({ items: [stroka({ cost: 100 })] }, 'u1', false)
+
+  // Деньги в накладной есть, торт на полке, а мука и яйца не тронуты
+  assert.equal(arrival.total.toString(), '500')
+  assert.equal(shopUnits(db, 'tort'), 5)
+  assert.equal(shopUnits(db, 'muka'), 7000)
+  assert.equal(shopUnits(db, 'yaico'), 30)
+  assert.equal(db.productions.length, 0)
+  // И себестоимость — из накладной, а не из снятых партий
+  assert.equal(db.items[0].cost.toString(), '100')
+})
+
+// Тот же приход на склад: при выключенном модуле запрета быть не должно —
+// это уже не «свой товар», а обычный товар, и склад ему разрешён
+test('модуль выключен: такой торт можно оприходовать и на склад', async () => {
+  const { db, service } = pekarnya()
+  const arrival = await service.create({ place: 'sklad', items: [stroka({ cost: 100 })] }, 'u1', false)
+  assert.equal(arrival.total.toString(), '500')
+  assert.equal(db.sklad.filter((b) => b.productId === 'tort').length, 1)
+  assert.equal(db.productions.length, 0)
+})
+
 test('выпуск с кассы помнит свой ключ повтора: по нему приход и отменят', () => {
   const now = new Date('2026-12-11T10:00:00.000Z')
   // Касса подписывает выпуск приходом, который сама же и завела

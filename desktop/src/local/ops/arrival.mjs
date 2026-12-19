@@ -5,6 +5,7 @@
 // партия со своим сроком годности; закупочная цена товара после прихода становится
 // средневзвешенной между тем, что лежало, и тем, что привезли.
 import { recipeOf } from '../catalog.mjs'
+import { cleanModulesOff } from '../moduli.mjs'
 import { bodyOf, checker, expiryOk, MAX_MONEY, MAX_RATE, MAX_UPP, sumOk, unitsOk } from '../check.mjs'
 import { bad, inTx, newId } from '../db.mjs'
 import { enqueue, putDoc } from '../docs.mjs'
@@ -83,10 +84,13 @@ export function createArrival(ctx, raw) {
     // сырьё уйдёт из «Сырья» (1.8.43 — рабочий запас, а не склад), себестоимость
     // посчитается по снятым партиям, а в сумму накладной и в долг поставщику такая
     // строка не идёт: за свой торт платить некому
+    // Модуль «Сырьё и состав» выключен (1.8.44) — техкарты для прихода нет: торт
+    // приходует как обычный покупной товар, как это и показывает окно
+    const rawOn = !cleanModulesOff(ctx.user?.modulesOff).includes('raw')
     const svoi = new Set()
     for (const it of items) {
       const p = byId.get(it.productId)
-      if (p?.recipeMode === 'production' && recipeOf(db, it.productId).length) svoi.add(it.productId)
+      if (rawOn && p?.recipeMode === 'production' && recipeOf(db, it.productId).length) svoi.add(it.productId)
     }
     if (svoi.size && place === 'sklad') {
       throw bad('Товар из своего сырья приходит только в магазин — сырьё берётся из «Сырья», а готовое встаёт на полку')

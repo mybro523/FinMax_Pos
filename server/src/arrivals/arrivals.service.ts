@@ -126,7 +126,7 @@ export class ArrivalsService {
     }
   }
 
-  async create(dto: CreateArrivalDto, userId?: string) {
+  async create(dto: CreateArrivalDto, userId?: string, rawOn = true) {
     const { supplier, items } = dto
     // Приход на свой склад (1.8.0): магазин не меняется — ни остаток, ни средняя закупочная.
     // Поставщик, долг, оплата из кассы, новая цена продажи и смена упаковки — как у обычного
@@ -137,9 +137,9 @@ export class ArrivalsService {
 
       // ── Товар, который делают сами (1.8.36) ──
       // У торта есть техкарта и признак «делается заранее»: его приход списывает сырьё
-      // со своего склада и сам считает себестоимость — по тем партиям, которые реально сняли.
+      // из «Сырья» (1.8.43) и сам считает себестоимость — по тем партиям, которые реально сняли.
       // Деньги такой строки в накладную не идут: за свой торт поставщику не платят
-      const svoi = await loadMadeAheadRecipes(tx, ids)
+      const svoi = rawOn ? await loadMadeAheadRecipes(tx, ids) : new Map<string, never[]>()
       if (svoi.size && toSklad) throw new BadRequestException(SVOY_NE_NA_SKLAD)
       const syrioIds = [...new Set([...svoi.values()].flat().map((r) => r.ingredientId))]
       // Блокируем строки товаров (в едином порядке по id — без deadlock), чтобы
