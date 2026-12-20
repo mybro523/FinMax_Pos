@@ -15,6 +15,8 @@ export class CreateUserDto {
   @IsOptional() @IsNumber() @Min(0) @Max(100) bonusPercent?: number
   // Бонус за изготовленную штуку (1.8.42): сомони за каждую выпущенную штуку
   @IsOptional() @IsNumber() @Min(0) @Max(MAX_MONEY) bonusMade?: number
+  // Оклад за производство (1.8.47): постоянная часть за работу в цеху
+  @IsOptional() @IsNumber() @Min(0) @Max(MAX_MONEY) salaryProd?: number
   // С какого числа начинается его месяц зарплаты: 1–28 (в каждом месяце есть такой день)
   @IsOptional() @IsInt() @Min(1) @Max(28) salaryDay?: number
 }
@@ -29,5 +31,7 @@ export class UpdateUserDto {
   @IsOptional() @IsNumber() @Min(0) @Max(100) bonusPercent?: number
   // Бонус за изготовленную штуку (1.8.42): сомони за каждую выпущенную штуку
   @IsOptional() @IsNumber() @Min(0) @Max(MAX_MONEY) bonusMade?: number
+  // Оклад за производство (1.8.47)
+  @IsOptional() @IsNumber() @Min(0) @Max(MAX_MONEY) salaryProd?: number
   @IsOptional() @IsInt() @Min(1) @Max(28) salaryDay?: number
 }

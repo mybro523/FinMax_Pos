@@ -18,7 +18,7 @@ import { useT, translate as tr } from '../../lib/i18n'
 import KameraKnopka from '../../components/KameraKnopka'
 import { normalizeScan, canonBarcode } from '../../lib/scan'
 import { beepOk, beepError } from '../../lib/sound'
-import { isVesovoy, EDINICY, uppOf, gramsOfKg, unitsText, edinica, stockUnits, imyaUpak, podpisUpak } from '../../lib/units'
+import { isVesovoy, EDINICY, uppOf, gramsOfKg, unitsShort, edinica, stockUnits, imyaUpak, podpisUpak } from '../../lib/units'
 import { isComposite, madeAhead, recipeModeFor, recipeQtyText } from '../../lib/recipe'
 import { AddCategoryBtn } from '../../components/CategorySelect'
 import { generateEan13, isInternalBarcode } from '../../lib/barcode'
@@ -32,6 +32,7 @@ import {
 } from '../../lib/prihod'
 import { usePrihod, getPrihod, setPrihod, setForm, setPay, resetDraft, blankForm, setCur, setRate, setUsdPrice, setUsdRetail } from './store'
 import { SupplierPick } from './SupplierPick'
+import { MakerPick, MakerSummary, OTHER } from './MakerPick'
 import ProductPick, { kPolyuShtrihkoda } from './ProductPick'
 
 // ── Новое поступление ──
@@ -380,6 +381,11 @@ export default function NewArrival({ products, suppliers, onSaved, raw = false, 
   // пометка строки выручает, пока только что заведённый товар не дошёл до списка
   const svoyaStroka = (l) => l.svoy === true || (!!l.productId && madeAhead(vseTovary.find((p) => p.id === l.productId)))
   const vsyoSvoyo = rawOn && lines.length > 0 && lines.every(svoyaStroka)
+  // ── Есть ли в накладной свои изделия (1.8.47) ──
+  // Хоть одна такая строка — спрашиваем, кто изготовил: их приход и есть выпуск, и бонус
+  // за штуку пойдёт названному сотруднику. В смешанной накладной поля два: поставщик за
+  // купленное, изготовитель за торты
+  const estSvoi = rawOn && lines.some(svoyaStroka)
 
   // ── В таблицу ──
   function commit() {
@@ -655,10 +661,15 @@ export default function NewArrival({ products, suppliers, onSaved, raw = false, 
           На телефоне, пока накладная пуста, итогов нет: тёмный блок из одних нулей (370 px)
           стоял между накладной и формой, и до «Штрихкода» приходилось листать лишний экран */}
       {(!telefon || lines.length > 0) && <aside className="prh-sum" data-tour="af.total" aria-label={t('Итоги прихода')}>
-        <div className="prh-sum-sup">
-          <span>{t('Поставщик')}</span>
-          <b className={sup ? '' : 'none'}>{sup ? sup.name : t('Без поставщика')}</b>
-        </div>
+        {/* Своя накладная (1.8.47): платить некому — на месте поставщика стоит тот, кто
+            изготовил. В смешанной видны оба: за купленное отвечает поставщик */}
+        {!vsyoSvoyo && (
+          <div className="prh-sum-sup">
+            <span>{t('Поставщик')}</span>
+            <b className={sup ? '' : 'none'}>{sup ? sup.name : t('Без поставщика')}</b>
+          </div>
+        )}
+        {estSvoi && <MakerSummary madeById={st.madeById} madeByName={st.madeByName} label={t('Изготовил')} />}
         <dl>
           <div><dt>{t('Позиций')}</dt><dd>{s.count}</dd></div>
           <div><dt>{t('Кол-во')}</dt><dd>{n2(s.packs)}</dd></div>
@@ -1139,7 +1150,7 @@ export default function NewArrival({ products, suppliers, onSaved, raw = false, 
         {sub === 'sel' && <SelectedPanel lines={lines} checked={checked} dialog={dialog} />}
 
         {sub === 'finish' && (
-          <FinishPanel suppliers={suppliers} sup={sup} total={s.total} lines={lines} dialog={dialog} toast={toast} onSaved={onSaved} editLine={editLine} vsyoSvoyo={vsyoSvoyo} />
+          <FinishPanel suppliers={suppliers} sup={sup} total={s.total} lines={lines} dialog={dialog} toast={toast} onSaved={onSaved} editLine={editLine} vsyoSvoyo={vsyoSvoyo} estSvoi={estSvoi} />
         )}
       </section>
 
@@ -1176,6 +1187,19 @@ function TehkartaBlok({ tovar, units, products, toast }) {
 
   const nado = (r) => Number(r.units) * Math.max(0, Math.trunc(num(units)))
   const malo = vypusk ? stroki.filter((r) => vRabote(r.ingredientId) < nado(r)) : []
+
+  // ── «Хватит на» (1.8.47) ──
+  // Главный вопрос у прихода торта — сколько штук вообще получится из того, что лежит
+  // в «Сырье». По каждой строке это остаток, делённый на расход на одну штуку, а по всей
+  // техкарте — самое маленькое из них: узкое место и есть ответ
+  const ed = edinica(tovar)
+  const hvatitNa = (r) => (Number(r.units) > 0 ? Math.floor(vRabote(r.ingredientId) / Number(r.units)) : null)
+  const hvatki = stroki.map(hvatitNa).filter((n) => n !== null)
+  const hvatitVsego = hvatki.length === stroki.length && hvatki.length > 0 ? Math.min(...hvatki) : null
+  // Узкое место: строка, из-за которой столько и получается. Таких может быть несколько —
+  // называем одну, остальные видно в самой таблице
+  const uzkoe = hvatitVsego === null ? null : stroki.find((r) => hvatitNa(r) === hvatitVsego)
+  const uzkoeImya = uzkoe ? (byId.get(uzkoe.ingredientId)?.name || t('удалённый товар')) : ''
 
   function otkryt() {
     setOkno({
@@ -1214,21 +1238,52 @@ function TehkartaBlok({ tovar, units, products, toast }) {
       {stroki.length === 0 ? (
         <div className="tk-pusto" style={{ marginTop: 6 }}>{t('Техкарта пустая — товар приходит как обычный.')}</div>
       ) : (
-        <div className="prh-tk-rows" data-testid="prh-tk-rows">
-          {stroki.map((r) => {
-            const ing = byId.get(r.ingredientId)
-            const est = vRabote(r.ingredientId)
-            const nuzhno = nado(r)
-            return (
-              <div className={'prh-tk-row' + (vypusk && est < nuzhno ? ' low' : '')} key={r.ingredientId}>
-                <span className="prh-tk-name">{ing ? ing.name : t('удалённый товар')}</span>
-                <span className="prh-tk-na">{t('на 1')}: <b>{unitsText(r.units, ing, t)}</b></span>
-                {nuzhno > 0 && <span className="prh-tk-nado">{t('нужно')}: <b>{unitsText(nuzhno, ing, t)}</b></span>}
-                <span className="prh-tk-est">{t('в сырье')}: <b>{unitsText(est, ing, t)}</b></span>
-              </div>
-            )
-          })}
-        </div>
+        /* Таблицей (1.8.47): до этого строки шли подписями «на 1: …, нужно: …, в сырье: …»
+           и числа приходилось сравнивать глазами. В колонках они стоят друг под другом,
+           а крайняя отвечает на главный вопрос — сколько штук получится */
+        <table className="table-cards prh-tk-tab" data-testid="prh-tk-rows">
+          <thead>
+            <tr>
+              <th>{t('Сырьё')}</th>
+              <th className="num">{t('На 1')} {t(ed)}</th>
+              {vypusk && <th className="num">{t('Нужно')}</th>}
+              <th className="num">{t('В «Сырье»')}</th>
+              {vypusk && <th className="num">{t('Хватит на')}</th>}
+            </tr>
+          </thead>
+          <tbody>
+            {stroki.map((r) => {
+              const ing = byId.get(r.ingredientId)
+              const est = vRabote(r.ingredientId)
+              const nuzhno = nado(r)
+              const nehvatka = vypusk && est < nuzhno
+              const skolko = hvatitNa(r)
+              return (
+                <tr className={nehvatka ? 'low' : undefined} key={r.ingredientId}>
+                  <td className="cell-main" data-label={t('Сырьё')}>{ing ? ing.name : t('удалённый товар')}</td>
+                  <td className="num" data-label={`${t('На 1')} ${t(ed)}`}>{unitsShort(r.units, ing, t)}</td>
+                  {vypusk && <td className="num" data-label={t('Нужно')}><b>{nuzhno > 0 ? unitsShort(nuzhno, ing, t) : '—'}</b></td>}
+                  <td className="num" data-label={t('В «Сырье»')}>{unitsShort(est, ing, t)}</td>
+                  {vypusk && (
+                    <td className="num" data-label={t('Хватит на')}>
+                      <b>{skolko === null ? '—' : `${skolko} ${t(ed)}`}</b>
+                    </td>
+                  )}
+                </tr>
+              )
+            })}
+          </tbody>
+          {vypusk && hvatitVsego !== null && (
+            <tfoot>
+              <tr className={hvatitVsego <= 0 ? 'low' : undefined}>
+                <td colSpan={5} data-testid="prh-tk-hvatit">
+                  <b>{t('Сырья хватит на')} {hvatitVsego} {t(ed)}</b>
+                  {uzkoeImya && <span className="tag-cat"> · {t('меньше всего')}: {uzkoeImya}</span>}
+                </td>
+              </tr>
+            </tfoot>
+          )}
+        </table>
       )}
 
       {malo.length > 0 && (
@@ -1236,7 +1291,7 @@ function TehkartaBlok({ tovar, units, products, toast }) {
           {t('В «Сырье» не хватает')}:{' '}
           {malo.map((r) => {
             const ing = byId.get(r.ingredientId)
-            return `${ing ? ing.name : t('удалённый товар')} — ${t('нужно')} ${unitsText(nado(r), ing, t)}, ${t('есть')} ${unitsText(vRabote(r.ingredientId), ing, t)}`
+            return `${ing ? ing.name : t('удалённый товар')} — ${t('нужно')} ${unitsShort(nado(r), ing, t)}, ${t('есть')} ${unitsShort(vRabote(r.ingredientId), ing, t)}`
           }).join(' · ')}
           {can('sklad.view') && <div>{t('Перенесите недостающее со склада сырья в «Сырьё».')}</div>}
         </div>
@@ -1354,7 +1409,7 @@ function SelectedPanel({ lines, checked, dialog }) {
 }
 
 // ── Сохранить поступление: поставщик, чем заплатили, «Оприходовать» ──
-function FinishPanel({ suppliers, sup, total, lines, dialog, toast, onSaved, editLine, vsyoSvoyo }) {
+function FinishPanel({ suppliers, sup, total, lines, dialog, toast, onSaved, editLine, vsyoSvoyo, estSvoi }) {
   const t = useT()
   const can = useCan()
   const st = usePrihod()
@@ -1390,6 +1445,8 @@ function FinishPanel({ suppliers, sup, total, lines, dialog, toast, onSaved, edi
     // оплаты не спрашиваем и на сервер отправляем пустым. Деньги из кассы при этом не
     // берутся и долг не заводится: сырьё уже оплачено, когда его покупали
     if (!vsyoSvoyo && !method) return toast(tr('Выберите, чем заплатили поставщику'), 'err')
+    // Выбрали «другой» — имя обязательно, иначе непонятно, чей это выпуск (1.8.47)
+    if (estSvoi && st.madeById === OTHER && !String(st.madeByName || '').trim()) return toast(tr('Впишите имя изготовителя'), 'err')
     const sposob = vsyoSvoyo ? '' : method
     if ((sposob === 'cash' || sposob === 'debt') && !sup) return toast(tr('Для этого способа выберите поставщика из справочника'), 'err')
     const debt = sposob === 'debt' ? Math.max(0, total - Math.max(0, Number(paid) || 0)) : 0
@@ -1411,6 +1468,15 @@ function FinishPanel({ suppliers, sup, total, lines, dialog, toast, onSaved, edi
         // Доллар в накладной — пометкой на документе: в ней есть строки, введённые по
         // доллару (суммы в них уже пересчитаны в сомони по этому курсу)
         ...(estUsdLines ? { currency: 'usd', rate: kurs } : {}),
+        // Кто изготовил (1.8.47): выпуск запишется на него, ему же пойдёт бонус за штуку.
+        // «другой» — сотрудника нет в базе, остаётся только подпись именем
+        ...(estSvoi
+          ? st.madeById === OTHER
+            ? { madeByName: String(st.madeByName || '').trim() }
+            : st.madeById
+              ? { madeById: st.madeById }
+              : {}
+          : {}),
         items: lines.map((l) => toItem(l, st.rate)),
       }).catch((e) => toast(e.message, 'err'))
       toast(naSklad ? tr('Приход оприходован на склад') : tr('Приход оприходован, склад пополнен'))
@@ -1435,15 +1501,27 @@ function FinishPanel({ suppliers, sup, total, lines, dialog, toast, onSaved, edi
     <div className="prh-finish">
       <div className="prh-finish-cols">
         <div>
-          <SupplierPick
-            suppliers={suppliers}
-            value={st.supplierId}
-            onChange={(id) => setPrihod({ supplierId: id })}
-            dialog={dialog}
-            toast={toast}
-            tour="af.supplier"
-            canAdd={can('suppliers.edit')}
-          />
+          {/* Своя накладная (1.8.47): поставщика тут нет — платить некому. Вместо него
+              спрашиваем, кто изготовил. Есть и покупные строки — видны оба поля */}
+          {!vsyoSvoyo && (
+            <SupplierPick
+              suppliers={suppliers}
+              value={st.supplierId}
+              onChange={(id) => setPrihod({ supplierId: id })}
+              dialog={dialog}
+              toast={toast}
+              tour="af.supplier"
+              canAdd={can('suppliers.edit')}
+            />
+          )}
+          {estSvoi && (
+            <MakerPick
+              value={st.madeById}
+              name={st.madeByName}
+              onChange={(patch) => setPrihod(patch)}
+              tour="af.izgotovitel"
+            />
+          )}
           {vsyoSvoyo ? (
             <div className="note info" data-testid="prh-svoyo" style={{ margin: '4px 0' }}>
               {t('Это свои изделия: поставщику платить не за что — спишется сырьё по техкарте.')}

@@ -38,6 +38,18 @@ const pct = (v) => `${String(Number(v) || 0).replace('.', ',')}%`
 // ── Ячейка «Бонус» (1.8.42) ──
 // Бонусов стало два: процент от продаж и сумма за изготовленную штуку. Показываем те,
 // что заданы; нет ни одного — прочерк. Отдельной колонки не заводим: таблица и так широкая
+function OkladCell({ u, t, tour }) {
+  const s = Number(u.salary) || 0
+  const sp = Number(u.salaryProd) || 0
+  if (!s && !sp) return <td className="num" data-label={t('Оклад')} data-tour={tour}><span className="tag-cat">—</span></td>
+  return (
+    <td className="num" data-label={t('Оклад')} data-tour={tour}>
+      {s > 0 ? money(s) : null}
+      {sp > 0 ? <div className="tag-cat" data-testid="emp-salary-prod">{money(sp)} {t('за производство')}</div> : null}
+    </td>
+  )
+}
+
 function BonusCell({ u, t }) {
   const pc = Number(u.bonusPercent) || 0
   const md = Number(u.bonusMade) || 0
@@ -93,7 +105,7 @@ export default function Employees() {
       const r = dniKMomentam(per.from, per.to)
       const salesSum = uid ? prodazhiSotrudnika(sales, uid, r.from, r.to) : 0
       const madeUnits = uid ? vypuskSotrudnika(vypuski, uid, r.from, r.to, byId) : 0
-      const nachisleno = zarplataKVydache({ salary: u.salary, bonusPercent: u.bonusPercent, salesSum, bonusMade: u.bonusMade, madeUnits }).total
+      const nachisleno = zarplataKVydache({ salary: u.salary, bonusPercent: u.bonusPercent, salesSum, bonusMade: u.bonusMade, madeUnits, salaryProd: u.salaryProd }).total
       const vydano = uid ? vydanoZaMesyac(expenses, uid, month) : 0
       m.set(u.id, { per, salesSum, madeUnits, nachisleno, vydano, ...ostatokZarplaty(nachisleno, vydano) })
     }
@@ -216,6 +228,7 @@ export default function Employees() {
     { header: t('Оклад'), key: 'salary', width: 13, money: true },
     { header: t('Бонус, %'), key: 'bonus', width: 10, num: true },
     { header: t('Бонус за штуку'), key: 'bonusMade', width: 14, money: true },
+    { header: t('Оклад за производство'), key: 'salaryProd', width: 16, money: true },
     { header: t('Бонус за дни'), key: 'days', width: 24 },
     { header: t('Начислено'), key: 'nachisleno', width: 14, money: true },
     { header: t('Выдано'), key: 'vydano', width: 14, money: true },
@@ -227,6 +240,7 @@ export default function Employees() {
     return {
       login: u.name, fio: u.fullName || '', role: roleName(u),
       salary: Number(u.salary) || 0, bonus: Number(u.bonusPercent) || 0, bonusMade: Number(u.bonusMade) || 0,
+      salaryProd: Number(u.salaryProd) || 0,
       days: z.per ? `${denText(z.per.from)} – ${denText(z.per.to)}` : '',
       nachisleno: z.nachisleno, vydano: z.vydano, ostalos: z.pereplata > 0 ? -z.pereplata : z.ostalos,
       status: u.active ? t('активен') : t('заблокирован'),
@@ -296,7 +310,7 @@ export default function Employees() {
                       </select>
                     )}
                   </td>
-                  <td className="num" data-label={t('Оклад')} data-tour="emp.salary">{Number(u.salary) > 0 ? money(u.salary) : <span className="tag-cat">—</span>}</td>
+                  <OkladCell u={u} t={t} tour="emp.salary" />
                   <BonusCell u={u} t={t} />
                   <td className="tag-cat" data-label={t('Добавлен')}>{u.createdAt ? fmtDate(u.createdAt) : '—'}</td>
                   <td className="cell-state" data-label={t('Статус')}>{u.active ? <span className="badge ok">{t('активен')}</span> : <span className="badge debt">{t('заблокирован')}</span>}</td>
@@ -334,10 +348,11 @@ export default function Employees() {
           <select id="empMonth" value={month} onChange={(e) => setMonth(e.target.value)} aria-label={t('Месяц')}>
             {months.map((m) => <option key={m} value={m}>{monthName(m, t)}</option>)}
           </select>
-          {/* Где выпускают продукцию, в «Начислено» входит и бонус за изготовление (1.8.42):
-              иначе владелец искал бы, откуда взялись лишние 50 сомони */}
+          {/* Где выпускают продукцию, в «Начислено» входят и цеховые слагаемые: бонус за
+              изготовление (1.8.42) и оклад за производство (1.8.47) — иначе владелец искал
+              бы, откуда взялись лишние полторы тысячи */}
           <span className="tag-cat">{proizvOn
-            ? t('Начислено — оклад, бонус от продаж и бонус за изготовление за месяц. Выдают в «Расходах» со статьёй «Зарплата», можно частями.')
+            ? t('Начислено за месяц — оклад, бонус от продаж, оклад за производство и бонус за изготовление. Выдают в «Расходах» со статьёй «Зарплата», можно частями.')
             : t('Начислено — оклад и бонус от продаж за месяц. Выдают в «Расходах» со статьёй «Зарплата», можно частями.')}</span>
         </div>
         <div className="table-cards-wrap" style={{ overflowX: 'auto' }}>
@@ -353,7 +368,7 @@ export default function Employees() {
               {zpList.map((u) => (
                 <tr key={u.id}>
                   <td className="cell-main"><b>{u.fullName || u.name}</b>{u.fullName ? <div className="tag-cat">{u.name}</div> : null}</td>
-                  <td className="num" data-label={t('Оклад')}>{Number(u.salary) > 0 ? money(u.salary) : <span className="tag-cat">—</span>}</td>
+                  <OkladCell u={u} t={t} />
                   <BonusCell u={u} t={t} />
                   <td className="num" data-label={t('Продажи за его месяц')}>
                     {zp.get(u.id)?.salesSum > 0 ? money(zp.get(u.id).salesSum) : <span className="tag-cat">—</span>}
@@ -424,13 +439,17 @@ function ZpCells({ z, employeeId, month }) {
 }
 
 // Оклад и бонусы — общие поля обеих форм
-function PayFields({ salary, setSalary, bonus, setBonus, made, setMade, day, setDay, idPrefix }) {
+function PayFields({ salary, setSalary, bonus, setBonus, made, setMade, prod, setProd, day, setDay, idPrefix }) {
   const t = useT()
   // Бонус за изготовление (1.8.42) — только там, где что-то выпускают: без модуля
   // «Производство» выпусков не бывает, и поле обещало бы деньги, которых не начислят
   const proizvOn = useModul('proizvodstvo')
   return (
     <>
+      {/* Две пары «оклад + бонус» (1.8.47): торговая и производственная. Заголовки нужны
+          только когда видны обе — без модуля «Производство» пара одна, и называть её
+          «Торговля» не за чем */}
+      {proizvOn && <div className="pay-grp" data-testid="pay-grp-torg">{t('Торговля')}</div>}
       <div className="row">
         <div className="field" style={{ flex: 1 }}>
           <label htmlFor={`${idPrefix}-salary`}>{t('Оклад в месяц (сомони)')}</label>
@@ -446,12 +465,19 @@ function PayFields({ salary, setSalary, bonus, setBonus, made, setMade, day, set
       </div>
       {proizvOn && (
         <>
-          <div className="field">
-            <label htmlFor={`${idPrefix}-made`}>{t('Бонус за изготовленную штуку (сомони)')}</label>
-            <NumberInput id={`${idPrefix}-made`} data-testid={`${idPrefix}-made`} value={made} placeholder="0" onChange={(e) => setMade(e.target.value)} />
+          <div className="pay-grp" data-testid="pay-grp-proizv">{t('Производство')}</div>
+          <div className="row">
+            <div className="field" style={{ flex: 1 }}>
+              <label htmlFor={`${idPrefix}-prod`}>{t('Оклад за производство (сомони)')}</label>
+              <NumberInput id={`${idPrefix}-prod`} data-testid={`${idPrefix}-prod`} value={prod} placeholder="0" onChange={(e) => setProd(e.target.value)} />
+            </div>
+            <div className="field" style={{ flex: 1 }}>
+              <label htmlFor={`${idPrefix}-made`}>{t('Бонус за изготовленную штуку (сомони)')}</label>
+              <NumberInput id={`${idPrefix}-made`} data-testid={`${idPrefix}-made`} value={made} placeholder="0" onChange={(e) => setMade(e.target.value)} />
+            </div>
           </div>
           <div className="tag-cat" style={{ marginTop: -6, marginBottom: 12 }}>
-            {t('Столько он получит за каждую изготовленную штуку: сделал 10 тортов по 5 сомони — 50 сомони к зарплате. Считается по выпускам за его месяц; у весового товара — за килограмм.')}
+            {t('Оклад за цех — постоянная часть, а бонус он получит за каждую изготовленную штуку: сделал 10 тортов по 5 сомони — 50 сомони к зарплате. Считается по выпускам за его месяц; у весового товара — за килограмм.')}
           </div>
         </>
       )}
@@ -472,9 +498,9 @@ function PayFields({ salary, setSalary, bonus, setBonus, made, setMade, day, set
   )
 }
 
-const payProblem = (salary, bonus, made, t) => {
+const payProblem = (salary, bonus, made, prod, t) => {
   if (Number(bonus) > 100) return t('Бонус — не больше 100%')
-  if (Number(salary) < 0 || Number(bonus) < 0 || Number(made) < 0) return t('Оклад и бонус не бывают меньше нуля')
+  if (Number(salary) < 0 || Number(bonus) < 0 || Number(made) < 0 || Number(prod) < 0) return t('Оклад и бонус не бывают меньше нуля')
   return ''
 }
 
@@ -494,13 +520,15 @@ function AddEmployee({ roles, onDone, onClose }) {
   const [bonus, setBonus] = useState('')
   // Бонус за изготовленную штуку, сомони (1.8.42)
   const [made, setMade] = useState('')
+  // Оклад за производство, сомони (1.8.47)
+  const [prod, setProd] = useState('')
   const [day, setDay] = useState('1')
   const [saving, setSaving] = useState(false)
 
   async function submit() {
     if (!name.trim()) return toast(t('Введите логин'), 'err')
     if (password.length < 6) return toast(t('Пароль — не короче 6 символов'), 'err')
-    const bad = payProblem(salary, bonus, made, t)
+    const bad = payProblem(salary, bonus, made, prod, t)
     if (bad) return toast(bad, 'err')
     setSaving(true)
     try {
@@ -512,6 +540,7 @@ function AddEmployee({ roles, onDone, onClose }) {
         salary: Number(salary) || 0,
         bonusPercent: Number(bonus) || 0,
         bonusMade: Number(made) || 0,
+        salaryProd: Number(prod) || 0,
         salaryDay: Number(day) || 1,
       })
       onDone(u)
@@ -542,7 +571,7 @@ function AddEmployee({ roles, onDone, onClose }) {
           {roles.map((r) => <option key={r.id} value={r.id}>{r.name}{r.description ? ` — ${r.description}` : ''}</option>)}
         </select>
       </div>
-      <PayFields salary={salary} setSalary={setSalary} bonus={bonus} setBonus={setBonus} made={made} setMade={setMade} day={day} setDay={setDay} idPrefix="emp" />
+      <PayFields salary={salary} setSalary={setSalary} bonus={bonus} setBonus={setBonus} made={made} setMade={setMade} prod={prod} setProd={setProd} day={day} setDay={setDay} idPrefix="emp" />
       <div className="modal-actions">
         <button className="btn ghost" onClick={onClose} disabled={saving}>{t('Отмена')}</button>
         <button className="btn" onClick={submit} disabled={saving}>{saving ? t('Сохранение…') : t('Добавить')}</button>
@@ -559,11 +588,12 @@ function EditEmployee({ user, onDone, onClose }) {
   const [salary, setSalary] = useState(Number(user.salary) > 0 ? String(user.salary) : '')
   const [bonus, setBonus] = useState(Number(user.bonusPercent) > 0 ? String(user.bonusPercent) : '')
   const [made, setMade] = useState(Number(user.bonusMade) > 0 ? String(user.bonusMade) : '')
+  const [prod, setProd] = useState(Number(user.salaryProd) > 0 ? String(user.salaryProd) : '')
   const [day, setDay] = useState(String(Number(user.salaryDay) || 1))
   const [saving, setSaving] = useState(false)
 
   async function submit() {
-    const bad = payProblem(salary, bonus, made, t)
+    const bad = payProblem(salary, bonus, made, prod, t)
     if (bad) return toast(bad, 'err')
     setSaving(true)
     try {
@@ -572,6 +602,7 @@ function EditEmployee({ user, onDone, onClose }) {
         salary: Number(salary) || 0,
         bonusPercent: Number(bonus) || 0,
         bonusMade: Number(made) || 0,
+        salaryProd: Number(prod) || 0,
         salaryDay: Number(day) || 1,
       })
       onDone(u)
@@ -588,7 +619,7 @@ function EditEmployee({ user, onDone, onClose }) {
         <label htmlFor="emp-edit-fio">{t('ФИО сотрудника')}</label>
         <input id="emp-edit-fio" value={fullName} maxLength={120} autoFocus onChange={(e) => setFullName(e.target.value)} placeholder={t('напр. Каримов Фарход Аминович')} />
       </div>
-      <PayFields salary={salary} setSalary={setSalary} bonus={bonus} setBonus={setBonus} made={made} setMade={setMade} day={day} setDay={setDay} idPrefix="emp-edit" />
+      <PayFields salary={salary} setSalary={setSalary} bonus={bonus} setBonus={setBonus} made={made} setMade={setMade} prod={prod} setProd={setProd} day={day} setDay={setDay} idPrefix="emp-edit" />
       <div className="modal-actions">
         <button className="btn ghost" onClick={onClose} disabled={saving}>{t('Отмена')}</button>
         <button className="btn" onClick={submit} disabled={saving}>{saving ? t('Сохранение…') : t('Сохранить')}</button>

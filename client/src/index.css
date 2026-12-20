@@ -2290,6 +2290,8 @@ tfoot .zak-total td { font-weight: 700; border-top: 2px solid var(--border-stron
 
 /* ═════════ Зарплата в расходах ═════════ */
 .salary-pick { margin-bottom: 4px; padding: 12px 14px 4px; border: 1px dashed var(--border-strong); border-radius: var(--radius); background: var(--soft); margin-top: 2px; margin-bottom: 14px; }
+/* Заголовок пары «оклад + бонус» в карточке сотрудника (1.8.47): торговля и производство */
+.pay-grp { margin: 2px 0 8px; font-size: 11.5px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.07em; color: var(--muted); }
 .salary-calc { font-size: 13.5px; line-height: 1.7; color: var(--text); margin: -4px 0 10px; font-variant-numeric: tabular-nums; }
 .salary-calc .salary-total b { color: var(--accent); font-size: 15px; }
 .exp-emp { font-weight: 600; color: var(--accent); }
@@ -4637,18 +4639,31 @@ tr.inv-last > td:first-child { box-shadow: inset 3px 0 0 var(--gold); }
 .prh-tk-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .prh-tk-head b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .prh-tk-head .btn { flex: 0 0 auto; }
-.prh-tk-rows { display: flex; flex-direction: column; gap: 4px; margin-top: 8px; }
-.prh-tk-row {
-  display: grid; grid-template-columns: minmax(0, 1fr) auto auto auto; gap: 4px 12px;
-  align-items: baseline; font-size: 12.5px; color: var(--muted);
-}
-.prh-tk-row b { color: var(--text); font-variant-numeric: tabular-nums; }
-.prh-tk-name { color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.prh-tk-row.low b { color: var(--danger); }
 .prh-tk-malo { margin-top: 8px; font-size: 12.5px; color: var(--danger); }
-@media (max-width: 600px) {
-  /* Телефон: четыре столбика в 320 px не помещаются — строки друг под другом */
-  .prh-tk-row { grid-template-columns: 1fr; }
+/* ── Техкарта таблицей (1.8.47) ── */
+/* Раньше строка шла подписями в ряд («на 1: 2 кг, нужно: 4 кг, в сырье: 6 кг») и числа
+   приходилось сравнивать глазами. Теперь колонки: расход на штуку, сколько нужно на эту
+   накладную, сколько есть в «Сырье» и сколько штук из этого выйдет. Итог внизу —
+   самое маленькое «хватит на» по всей карте: оно и есть ответ */
+.prh-tk-tab { margin-top: 8px; font-size: 12.5px; }
+.prh-tk-tab th { padding: 6px 8px; font-size: 10.5px; color: var(--muted); white-space: nowrap; }
+.prh-tk-tab td { padding: 6px 8px; font-variant-numeric: tabular-nums; color: var(--muted); }
+.prh-tk-tab td.cell-main { color: var(--text); }
+/* Длинное название сырья не раздвигает колонки с числами, а обрывается многоточием.
+   Только на компьютере: в карточке телефона ширины у клетки нет, и max-width: 0 рвал бы
+   название по букве в столбик */
+@media screen and (min-width: 601px) {
+  .prh-tk-tab td.cell-main { max-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+}
+.prh-tk-tab td b { color: var(--text); }
+.prh-tk-tab tbody tr.low td, .prh-tk-tab tbody tr.low td b { color: var(--danger); }
+.prh-tk-tab tfoot td { border-top: 1px solid var(--border); color: var(--text); }
+.prh-tk-tab tfoot tr.low td b { color: var(--danger); }
+.prh-tk-tab tfoot .tag-cat { white-space: normal; }
+@media screen and (max-width: 600px) {
+  /* Телефон: пять столбиков в 320 px не помещаются — строки карточками (.table-cards) */
+  .prh-tk-tab { font-size: 13px; }
+  .prh-tk-tab tfoot td { border-top: none; }
 }
 
 .tk-itogi { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 8px; font-size: 12.5px; color: var(--muted); }

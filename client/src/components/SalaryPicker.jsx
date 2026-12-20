@@ -123,7 +123,7 @@ export default function SalaryPicker({ employeeId, setEmployeeId, month, setMont
   const salesSum = emp && perOk ? prodazhiSotrudnika(sales, emp.id, range.from, range.to) : 0
   const madeUnits = emp && perOk ? vypuskSotrudnika(vypuski, emp.id, range.from, range.to, byId) : 0
   const calc = emp && perOk
-    ? zarplataKVydache({ salary: emp.salary, bonusPercent: emp.bonusPercent, salesSum, bonusMade: emp.bonusMade, madeUnits })
+    ? zarplataKVydache({ salary: emp.salary, bonusPercent: emp.bonusPercent, salesSum, bonusMade: emp.bonusMade, madeUnits, salaryProd: emp.salaryProd })
     : null
   // Что уже выдано за этот месяц и сколько осталось
   const vydachi = emp ? vydachiZaMesyac(expenses, emp.id, month) : []
@@ -156,6 +156,16 @@ export default function SalaryPicker({ employeeId, setEmployeeId, month, setMont
 
   const active = (staff || []).filter((u) => u.active || u.id === employeeId)
 
+  // ── Что показывать в расчёте (1.8.47) ──
+  // У чистого пекаря оклада и процента с продаж нет, и строка «Оклад 0 сомони + бонус 0%
+  // от продаж (0 сомони) = 0 сомони» перед цеховыми слагаемыми читалась как ошибка.
+  // Показываем торговую пару, когда она задана или когда показывать больше нечего
+  const estCeh = !!calc && (calc.salaryProd > 0 || calc.bonusVypusk > 0)
+  const torgovlya = !emp || Number(emp.salary) > 0 || Number(emp.bonusPercent) > 0 || !estCeh
+  // Цех оплачивается — значит, деньги у сотрудника заданы, даже если оклада с процентом
+  // нет: подсказка «впишите оклад и бонус» тут была бы советом не по делу
+  const cehOplata = !!emp && proizvOn && (Number(emp.salaryProd) > 0 || Number(emp.bonusMade) > 0)
+
   return (
     <div className="salary-pick" data-tour={tour}>
       <div className="row" style={{ gap: 14, flexWrap: 'wrap' }}>
@@ -175,7 +185,9 @@ export default function SalaryPicker({ employeeId, setEmployeeId, month, setMont
       </div>
       {emp && (
         <div className="salary-period" data-tour="exp.salary-period">
-          <span className="salary-period-label">{t('Бонус от продаж за дни')}</span>
+          {/* Этими днями считается и бонус за изготовление (1.8.42) — там, где есть цех,
+              подпись про одни продажи была бы неправдой */}
+          <span className="salary-period-label">{proizvOn ? t('Бонусы за дни') : t('Бонус от продаж за дни')}</span>
           <label className="salary-period-field" htmlFor={`${idp}-from`}>
             <span>{t('с')}</span>
             <input
@@ -204,11 +216,23 @@ export default function SalaryPicker({ employeeId, setEmployeeId, month, setMont
       )}
       {calc && (
         <div className="salary-calc">
-          <span>{t('Оклад')} <b>{money(calc.salary)}</b></span>
-          <span> + {t('бонус')} {String(emp.bonusPercent).replace('.', ',')}% {t('от продаж с')} {denText(pf)} {t('по')} {denText(pt)} ({money(salesSum)}) = <b>{money(calc.bonus)}</b></span>
-          {/* Бонус за изготовление показываем, только когда он есть: у продавца строка лишняя (1.8.42) */}
+          {torgovlya && <span>{t('Оклад')} <b>{money(calc.salary)}</b></span>}
+          {torgovlya && (
+            <span> + {t('бонус')} {String(emp.bonusPercent).replace('.', ',')}% {t('от продаж с')} {denText(pf)} {t('по')} {denText(pt)} ({money(salesSum)}) = <b>{money(calc.bonus)}</b></span>
+          )}
+          {/* Производство (1.8.47) — своей парой, как торговля выше: оклад за цех и бонус
+              за штуки. Показываем то, что задано: у продавца этих строк нет вовсе */}
+          {calc.salaryProd > 0 && (
+            <span data-testid="salary-prod">
+              {/* У чистого пекаря это первое слово расчёта — с большой буквы, как «Оклад» выше */}
+              {torgovlya ? ` + ${t('оклад за производство')}` : t('Оклад за производство')} <b>{money(calc.salaryProd)}</b>
+            </span>
+          )}
           {calc.bonusVypusk > 0 && (
-            <span data-testid="salary-vypusk"> + {t('за изготовление')}: {String(madeUnits).replace('.', ',')} × {money(emp.bonusMade)} = <b>{money(calc.bonusVypusk)}</b></span>
+            <span data-testid="salary-vypusk">
+              {torgovlya || calc.salaryProd > 0 ? ` + ${t('за изготовление')}` : t('За изготовление')}
+              : {String(madeUnits).replace('.', ',')} × {money(emp.bonusMade)} = <b>{money(calc.bonusVypusk)}</b>
+            </span>
           )}
           <span className="salary-total"> → {t('к выдаче')} <b>{money(calc.total)}</b></span>
           {loading && <span className="tag-cat"> · {t('загружаем продажи…')}</span>}
@@ -236,7 +260,7 @@ export default function SalaryPicker({ employeeId, setEmployeeId, month, setMont
                   : <>{t('Это больше начисленного на')} <b>{money(-posle)}</b> — {t('проверьте сумму')}</>}
             </div>
           )}
-          {!(Number(emp.salary) > 0) && !(Number(emp.bonusPercent) > 0) && (
+          {!(Number(emp.salary) > 0) && !(Number(emp.bonusPercent) > 0) && !cehOplata && (
             <div className="tag-cat" style={{ marginTop: 4 }}>
               {t('Оклад и бонус у сотрудника не заданы — впишите их в разделе')} <Link to="/employees" className="linklike">{t('Сотрудники')}</Link>
             </div>

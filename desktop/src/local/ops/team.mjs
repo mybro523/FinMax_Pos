@@ -76,6 +76,8 @@ function userView(db, a) {
     bonusPercent: money2(p?.bonusBp),
     // Бонус за изготовленную штуку (1.8.42)
     bonusMade: money2(p?.bonusMadeC),
+    // Оклад за производство (1.8.47)
+    salaryProd: money2(p?.salaryProdC),
     salaryDay: p?.salaryDay || 1,
   }
 }
@@ -101,6 +103,19 @@ export function rolesList(db) {
   return q(db, "SELECT * FROM team_roles ORDER BY CASE WHEN id = 'owner' THEN 0 WHEN system IS NOT NULL THEN 1 ELSE 2 END, ord, createdAt").all().map((r) => roleView(db, r))
 }
 
+// ── Кто может быть изготовителем (1.8.47) — как GET /production/makers ──
+// Только имена: список нужен кассиру и пекарю, чтобы указать, кто пёк. Оклады и бонусы
+// сюда не попадают — их видит владелец в «Сотрудниках»
+export function makersList(db) {
+  if (!staffLoaded(db)) return { __remote: true }
+  // По тому имени, которое человек увидит в списке: у кого полного имени нет, тот стоит
+  // по логину, а не первым (пустая строка в базе сортируется раньше любых букв)
+  const poImeni = new Intl.Collator('ru', { numeric: true, sensitivity: 'base' })
+  return q(db, 'SELECT id, name, fullName FROM staff WHERE active = 1').all()
+    .map((u) => ({ id: u.id, name: u.name, fullName: u.fullName || '' }))
+    .sort((a, b) => poImeni.compare(a.fullName || a.name, b.fullName || b.name))
+}
+
 // Кому выдают зарплату — как GET /expenses/staff
 export function staffList(db) {
   if (!staffLoaded(db)) return { __remote: true }
@@ -113,6 +128,7 @@ export function staffList(db) {
     salary: money2(u.salaryC),
     bonusPercent: money2(u.bonusBp),
     bonusMade: money2(u.bonusMadeC),
+    salaryProd: money2(u.salaryProdC),
     salaryDay: u.salaryDay || 1,
   }))
 }
@@ -136,6 +152,10 @@ function profileFrom(dto, c) {
     const v = c.num(dto.bonusMade, 'bonusMade', { optional: true })
     if (typeof v === 'number') out.bonusMadeC = Math.round(Math.max(0, v) * 100)
   }
+  if (dto.salaryProd !== undefined) {
+    const v = c.num(dto.salaryProd, 'salaryProd', { optional: true })
+    if (typeof v === 'number') out.salaryProdC = Math.round(Math.max(0, v) * 100)
+  }
   if (dto.salaryDay !== undefined) {
     const v = c.int(dto.salaryDay, 'salaryDay', { optional: true, min: 1, max: 28 })
     if (typeof v === 'number') out.salaryDay = v
@@ -148,6 +168,7 @@ const profileOut = (pr) => ({
   ...(pr.salaryC !== undefined ? { salary: pr.salaryC / 100 } : {}),
   ...(pr.bonusBp !== undefined ? { bonusPercent: pr.bonusBp / 100 } : {}),
   ...(pr.bonusMadeC !== undefined ? { bonusMade: pr.bonusMadeC / 100 } : {}),
+  ...(pr.salaryProdC !== undefined ? { salaryProd: pr.salaryProdC / 100 } : {}),
   ...(pr.salaryDay !== undefined ? { salaryDay: pr.salaryDay } : {}),
 })
 
@@ -191,7 +212,7 @@ export function createUser(ctx, raw) {
     })
     recordEdit(db, {
       opId, tbl: 'staff', rowId: userId, action: 'put',
-      data: { row: { name, role: r.role, active: 1, fullName: profile.fullName ?? '', salaryC: profile.salaryC ?? 0, bonusBp: profile.bonusBp ?? 0, bonusMadeC: profile.bonusMadeC ?? 0, salaryDay: profile.salaryDay ?? 1, createdAt } },
+      data: { row: { name, role: r.role, active: 1, fullName: profile.fullName ?? '', salaryC: profile.salaryC ?? 0, bonusBp: profile.bonusBp ?? 0, bonusMadeC: profile.bonusMadeC ?? 0, salaryProdC: profile.salaryProdC ?? 0, salaryDay: profile.salaryDay ?? 1, createdAt } },
       now,
     })
     enqueue(db, {
@@ -201,7 +222,7 @@ export function createUser(ctx, raw) {
       payload: {
         user: {
           id, userId, name, passwordSealed: dto.passwordSealed, roleId: r.role === 'founder' ? OWNER.id : r.roleId,
-          fullName: profile.fullName ?? '', salary: (profile.salaryC ?? 0) / 100, bonusPercent: (profile.bonusBp ?? 0) / 100, bonusMade: (profile.bonusMadeC ?? 0) / 100, salaryDay: profile.salaryDay ?? 1, createdAt,
+          fullName: profile.fullName ?? '', salary: (profile.salaryC ?? 0) / 100, bonusPercent: (profile.bonusBp ?? 0) / 100, bonusMade: (profile.bonusMadeC ?? 0) / 100, salaryProd: (profile.salaryProdC ?? 0) / 100, salaryDay: profile.salaryDay ?? 1, createdAt,
         },
       },
       now,

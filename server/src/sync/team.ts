@@ -99,13 +99,15 @@ async function loginFree(tx: Tx, team: TeamKit, login: string, exceptAccount?: s
   return !u || u.id === exceptUser
 }
 
-const profileOf = (p: { fullName?: string; salary?: number; bonusPercent?: number; bonusMade?: number; salaryDay?: number }) => {
+const profileOf = (p: { fullName?: string; salary?: number; bonusPercent?: number; bonusMade?: number; salaryProd?: number; salaryDay?: number }) => {
   const out: Record<string, any> = {}
   if (p.fullName !== undefined) out.fullName = p.fullName
   if (p.salary !== undefined) out.salary = Math.round(p.salary * 100) / 100
   if (p.bonusPercent !== undefined) out.bonusPercent = Math.round(p.bonusPercent * 100) / 100
   // Бонус за изготовленную штуку (1.8.42)
   if (p.bonusMade !== undefined) out.bonusMade = Math.round(p.bonusMade * 100) / 100
+  // Оклад за производство (1.8.47)
+  if (p.salaryProd !== undefined) out.salaryProd = Math.round(p.salaryProd * 100) / 100
   if (p.salaryDay !== undefined) out.salaryDay = p.salaryDay
   return out
 }
@@ -154,6 +156,7 @@ async function userUpdate(tx: Tx, p: ReturnType<typeof parseUserUpdate>, ctx: Ed
     salary: prof ? Number(prof.salary) : 0,
     bonusPercent: prof ? Number(prof.bonusPercent) : 0,
     bonusMade: prof ? Number(prof.bonusMade) : 0,
+    salaryProd: prof ? Number(prof.salaryProd) : 0,
     salaryDay: prof?.salaryDay ?? 1,
   }
   const stamps = await stampsOf(tx, 'Account', acc.id)
@@ -209,7 +212,7 @@ async function userUpdate(tx: Tx, p: ReturnType<typeof parseUserUpdate>, ctx: Ed
     // Имя, блокировка и роль в магазине — как у учётной записи после правки, всегда: если
     // прошлая попытка записала панель, а магазин — нет (сбой между базами), повтор доведёт
     // дело до конца, хотя для панели правка уже «сделана»
-    const udata: Record<string, any> = profileOf(pick(p.set, out.apply.filter((f) => ['fullName', 'salary', 'bonusPercent', 'bonusMade', 'salaryDay'].includes(f))))
+    const udata: Record<string, any> = profileOf(pick(p.set, out.apply.filter((f) => ['fullName', 'salary', 'bonusPercent', 'bonusMade', 'salaryProd', 'salaryDay'].includes(f))))
     const finalLogin = data.login ?? acc.login
     const finalActive = data.active ?? acc.active
     const finalRole = data.role ?? acc.role

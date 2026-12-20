@@ -1,4 +1,4 @@
-import { IsIn, IsInt, IsOptional, IsString, Min } from 'class-validator'
+import { IsIn, IsInt, IsOptional, IsString, MaxLength, Min } from 'class-validator'
 
 // ── Выпуск продукции (1.8.33) ──
 // Один выпуск — один товар. Сколько сырья уйдёт, сервер считает сам по техкарте:
@@ -13,4 +13,7 @@ export class CreateProductionDto {
   @IsOptional() @IsString() expiryDate?: string // срок годности выпущенной партии
   @IsOptional() @IsString() note?: string
   @IsOptional() @IsString() date?: string
+  // Кто изготовил (1.8.47): сотрудник из списка или имя, вписанное руками
+  @IsOptional() @IsString() @MaxLength(64) madeById?: string
+  @IsOptional() @IsString() @MaxLength(120) madeByName?: string
 }

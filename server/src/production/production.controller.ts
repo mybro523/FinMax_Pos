@@ -16,6 +16,16 @@ export class ProductionController {
     return this.production.findAll(q)
   }
 
+  // Список имён для поля «Кто изготовил» в приходе (1.8.47). Нужен тому, кто оформляет
+  // приход своих изделий, — не только владельцу: пекарь указывает напарника сам.
+  // Модули: раздел закрыт, только когда выключены оба — и производство, и сырьё
+  @Get('makers')
+  @Modul('proizvodstvo', 'raw')
+  @Perm('arrivals.create', 'production.create')
+  makers() {
+    return this.production.makers()
+  }
+
   @Post()
   @Modul('proizvodstvo')
   @Perm('production.create')

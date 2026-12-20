@@ -1506,7 +1506,19 @@ export class SyncService {
       tx,
       // Ключ повтора — свой, если касса его прислала (1.8.36): выпуск, сделанный
       // приходом, помнит свой приход — иначе удаление прихода не нашло бы его и не вернуло сырьё
-      { id: p.id, clientId: p.clientId || p.id, date: p.date, productId: p.productId, units: p.units, src: p.src, expiryDate: p.expiryDate, note: p.note },
+      {
+        id: p.id,
+        clientId: p.clientId || p.id,
+        date: p.date,
+        productId: p.productId,
+        units: p.units,
+        src: p.src,
+        expiryDate: p.expiryDate,
+        note: p.note,
+        // Кто изготовил (1.8.47): его выбрали на кассе — бонус за штуку должен достаться ему
+        madeById: p.madeById,
+        madeName: p.madeName,
+      },
       ctx.tenantUserId,
       { tolerant: true },
     )

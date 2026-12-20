@@ -382,6 +382,10 @@ export function parseProduction(p: any, now?: number) {
     src: m.src === 'shop' ? 'shop' : 'sklad',
     expiryDate: dateOrNull(m.expiryDate, 'срок годности'),
     note: text(m.note, 500),
+    // Кто изготовил (1.8.47): сотрудник магазина или имя, вписанное руками. Кассы прежних
+    // версий этих полей не шлют — выпуск остаётся за тем, кто его провёл, как было
+    madeById: idOrNull(m.madeById, 'изготовитель'),
+    madeName: text(m.madeName, 120),
   }
 }
 
@@ -926,12 +930,14 @@ export function parseUserCreate(p: any, now?: number) {
     bonusPercent: percent(u.bonusPercent ?? 0, 'бонус'),
     // Бонус за изготовленную штуку (1.8.42) — деньги, а не процент
     bonusMade: money(u.bonusMade ?? 0, 'бонус за изготовление'),
+    // Оклад за производство (1.8.47)
+    salaryProd: money(u.salaryProd ?? 0, 'оклад за производство'),
     salaryDay: salaryDayOf(u.salaryDay),
     createdAt: when(u.createdAt, 'сотрудник', now),
   }
 }
 
-export const USER_EDIT_FIELDS = ['name', 'active', 'roleId', 'fullName', 'salary', 'bonusPercent', 'bonusMade', 'salaryDay'] as const
+export const USER_EDIT_FIELDS = ['name', 'active', 'roleId', 'fullName', 'salary', 'bonusPercent', 'bonusMade', 'salaryProd', 'salaryDay'] as const
 export function parseUserUpdate(p: any, now?: number) {
   const root = obj(p, 'правка сотрудника')
   const src = root.set || {}
@@ -943,6 +949,7 @@ export function parseUserUpdate(p: any, now?: number) {
   if (has(src, 'salary')) set.salary = money(src.salary, 'оклад')
   if (has(src, 'bonusPercent')) set.bonusPercent = percent(src.bonusPercent, 'бонус')
   if (has(src, 'bonusMade')) set.bonusMade = money(src.bonusMade, 'бонус за изготовление')
+  if (has(src, 'salaryProd')) set.salaryProd = money(src.salaryProd, 'оклад за производство')
   if (has(src, 'salaryDay')) set.salaryDay = salaryDayOf(src.salaryDay)
   return {
     id: id(root.id, 'сотрудник'),

@@ -45,6 +45,9 @@ export type ProductionInput = {
   src?: string | null
   expiryDate?: string | Date | null
   note?: string | null
+  // Кто изготовил (1.8.47): сотрудник из списка или имя, вписанное руками
+  madeById?: string | null
+  madeName?: string | null
 }
 
 // Строка документа: что именно списали и почём (цена — за упаковку ингредиента)
@@ -91,6 +94,15 @@ export const KUDA_IDTI = 'Перенесите недостающее со ск�
 export async function proizvestiIn(tx: Tx, input: ProductionInput, userId: string | null, opts: { tolerant?: boolean } = {}) {
   const dup = await already(tx, input.id, input.clientId)
   if (dup) return dup
+
+  // ── Кто изготовил (1.8.47) ──
+  // Выпуск записывается на выбранного сотрудника, а не на того, кто оформил документ:
+  // торт пёк пекарь, приход провёл кассир — бонус за штуку должен достаться пекарю.
+  // Сотрудника могли удалить, пока касса была без связи: тогда выпуск остаётся за тем,
+  // кто его провёл, а имя сохраняем подписью, чтобы след не потерялся
+  const vybran = String(input.madeById || '').trim()
+  const madeBy = vybran ? await tx.user.findUnique({ where: { id: vybran }, select: { id: true } }) : null
+  const madeName = String(input.madeName || '').trim().slice(0, 120)
 
   const units = Math.trunc(Number(input.units) || 0)
   if (units <= 0) throw new BadRequestException('Укажите, сколько выпустить')
@@ -195,7 +207,8 @@ export async function proizvestiIn(tx: Tx, input: ProductionInput, userId: strin
       ...(input.id ? { id: input.id } : {}),
       clientId: input.clientId ?? null,
       date: input.date ?? new Date(),
-      userId: userId ?? null,
+      userId: madeBy?.id ?? userId ?? null,
+      madeName: madeBy ? '' : madeName,
       productId: product.id,
       name: product.name,
       units,
@@ -261,6 +274,22 @@ export class ProductionService {
     })
   }
 
+  // ── Кто может быть изготовителем (1.8.47) ──
+  // Только имена: список нужен кассиру и пекарю, чтобы указать, кто пёк, а оклады,
+  // бонусы и телефоны сотрудников им видеть незачем — для этого есть «Сотрудники»
+  makers() {
+    // Порядок — по тому имени, которое человек увидит в списке: у кого полного имени нет,
+    // тот стоит по логину, а не первым (пустое поле сортируется раньше любых букв)
+    const poImeni = new Intl.Collator('ru', { numeric: true, sensitivity: 'base' })
+    return this.prisma.user
+      .findMany({ where: { active: true }, select: { id: true, name: true, fullName: true } })
+      .then((rows) =>
+        rows
+          .map((u) => ({ id: u.id, name: u.name, fullName: u.fullName || '' }))
+          .sort((a, b) => poImeni.compare(a.fullName || a.name, b.fullName || b.name)),
+      )
+  }
+
   create(dto: CreateProductionDto, userId?: string) {
     const input: ProductionInput = {
       id: dto.id,
@@ -271,6 +300,8 @@ export class ProductionService {
       src: dto.src,
       expiryDate: dto.expiryDate || null,
       note: dto.note,
+      madeById: dto.madeById,
+      madeName: dto.madeByName,
     }
     return this.prisma.$transaction((tx) => proizvestiIn(tx, input, userId ?? null), TX)
   }

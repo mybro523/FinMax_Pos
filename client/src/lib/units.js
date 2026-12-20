@@ -187,6 +187,25 @@ export function unitsText(units, x, t = (s) => s) {
   return loose > 0 ? `${packs} ${t(packLabel(x))} + ${pieceAmount(loose, x)} ${t(pieceLabel(x))}` : `${packs} ${t(packLabel(x))}`
 }
 
+// ── Количество коротко (1.8.47) ──
+// То же, что unitsText, но без нулевых частей: «10 шт» вместо «0 ячейка + 10 шт»,
+// «2 мешок» вместо «2 мешок + 0 кг». Нужно там, где число читают быстро, глазами —
+// в техкарте прихода. В остатках «Товаров» ноль упаковок показывают намеренно: там
+// по нему видно, что целых мешков не осталось, поэтому unitsText остался как был
+export function unitsShort(units, x, t = (s) => s) {
+  const u = Math.max(0, Math.trunc(num(units)))
+  if (isVesovoy(x) && !opensPack(x)) return `${kgText(u)} ${t(edinica(x))}`
+  const upp = uppOf(x)
+  const packs = Math.floor(u / upp)
+  if (!opensPack(x)) return `${packs} ${t(packLabel(x))}`
+  const loose = u % upp
+  const chasti = []
+  if (packs > 0) chasti.push(`${packs} ${t(packLabel(x))}`)
+  if (loose > 0) chasti.push(`${pieceAmount(loose, x)} ${t(pieceLabel(x))}`)
+  // Совсем пусто — всё равно число, иначе в таблице была бы дырка
+  return chasti.length ? chasti.join(' + ') : `0 ${t(pieceLabel(x))}`
+}
+
 // Подпись единицы рядом с числом: «кг», «л», «уп», «рулон». Пусто — единица по умолчанию.
 // 17.11.2026 (владелец): по умолчанию — штуки; упаковка из нескольких штук — «уп». До этого
 // пустая единица показывалась «уп» (так её завёл бы прежний сервер)

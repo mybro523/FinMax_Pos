@@ -265,7 +265,9 @@ export function checkout({ items, payment, payVia, customer, rate = 0, paymentUs
 // supplierId и debt — поставщик из справочника и неоплаченная часть (долг перед ним).
 // place (1.8.0): 'sklad' — приход на склад: товар ложится на склад, а не в магазин,
 // средняя закупочная товара не меняется (сервер заводит партии склада)
-export function receiveArrival({ supplier, supplierId, debt, payMethod, paidCash, shiftId, items, place, currency, rate }) {
+// madeById / madeByName (1.8.47) — кто изготовил свои изделия в этой накладной:
+// сотрудник из списка или вписанное имя. Выпуск запишется на него, ему же пойдёт бонус
+export function receiveArrival({ supplier, supplierId, debt, payMethod, paidCash, shiftId, items, place, currency, rate, madeById, madeByName }) {
   const naSklad = place === 'sklad'
   // Товар мог быть заведён только что и ещё не получить настоящий номер — см. realId
   items = items.map((i) => (i.productId ? { ...i, productId: realId(i.productId) } : i))
@@ -352,6 +354,9 @@ export function receiveArrival({ supplier, supplierId, debt, payMethod, paidCash
       ...(currency === 'usd' && Number(rate) > 0 ? { currency: 'usd', rate: Number(rate) } : {}),
       // Оплаченная из ящика часть: сервер запишет оплату поставщику из этой смены
       ...(Number(paidCash) > 0 ? { paidCash: Number(paidCash), ...(shiftId ? { shiftId } : {}) } : {}),
+      // Изготовитель своих изделий (1.8.47)
+      ...(madeById ? { madeById } : {}),
+      ...(String(madeByName || '').trim() ? { madeByName: String(madeByName).trim().slice(0, 120) } : {}),
       items: arrItems.map((i) => ({
         productId: i.productId,
         qty: i.qty,

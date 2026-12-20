@@ -446,14 +446,19 @@ export function vypuskSotrudnika(productions, userId, from, to, byId) {
 // К выдаче: оклад + бонус от продаж (процент) + бонус за изготовление (сумма за штуку).
 // Два бонуса рядом, а не вместо друг друга: кондитер и печёт, и продаёт (1.8.42).
 // Всё до дирама
-export function zarplataKVydache({ salary, bonusPercent, salesSum, bonusMade, madeUnits }) {
+export function zarplataKVydache({ salary, bonusPercent, salesSum, bonusMade, madeUnits, salaryProd }) {
   const bonus = kop((Math.max(0, num(salesSum)) * Math.max(0, num(bonusPercent))) / 100)
   const bonusVypusk = kop(Math.max(0, num(madeUnits)) * Math.max(0, num(bonusMade)))
+  // Оклад за производство (1.8.47): у цеха своя пара «оклад + бонус», как у торговли.
+  // Пекарь получает её одну, продавец — торговую, а кто делает и то и другое — обе
+  const oklad = kop(Math.max(0, num(salary)))
+  const okladProizv = kop(Math.max(0, num(salaryProd)))
   return {
-    salary: kop(Math.max(0, num(salary))),
+    salary: oklad,
     bonus,
+    salaryProd: okladProizv,
     bonusVypusk,
-    total: kop(Math.max(0, num(salary)) + bonus + bonusVypusk),
+    total: kop(oklad + bonus + okladProizv + bonusVypusk),
   }
 }
 

@@ -52,7 +52,7 @@ import { createSupplier, deleteSupplier, importSuppliers, paySupplier, removeSup
 import { deleteCashMove, deleteExpense, deleteIncome, deleteSupplierReturn, updateExpense, updateIncome } from './ops/docedits.mjs'
 import { arrivalView, deleteArrival, updateArrival } from './ops/arrivaledit.mjs'
 import { applyInventory, createInventory, deleteInventory, inventoriesList, inventoryOne, saveCounts } from './ops/inventory.mjs'
-import { createRole, createUser, deleteRole, deleteUser, rolesList, staffList, updateRole, updateUser, usersList } from './ops/team.mjs'
+import { createRole, createUser, deleteRole, deleteUser, makersList, rolesList, staffList, updateRole, updateUser, usersList } from './ops/team.mjs'
 import { lastSuppliers, productHistory, supplierCard } from './history.mjs'
 import { DAY_MS } from './time.mjs'
 
@@ -194,6 +194,8 @@ const ROUTES = [
   ['GET', /^\/sklad\/moves$/, perm(['sklad.view', 'sklad.move'], journal('skladmove'))],
   // Выпуск продукции (1.8.33): журнал, выпуск и отмена — как на сайте
   ['GET', /^\/production$/, modul(['proizvodstvo'], perm(['production.view'], journal('production')))],
+  // Имена для поля «Кто изготовил» в приходе (1.8.47): нужны и кассиру, не только владельцу
+  ['GET', /^\/production\/makers$/, modul(['proizvodstvo', 'raw'], perm(['arrivals.create', 'production.create'], (ctx) => makersList(ctx.db)))],
   // Поставщики нужны приходу — всем; долги в них видит только владелец
   ['GET', /^\/suppliers$/, (ctx) => suppliersList(ctx.db, hasPerm(ctx.user, 'suppliers.view'))],
   // Сводка «кому сколько должны» — с учётом своих непосланных приходов в долг

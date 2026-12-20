@@ -84,6 +84,12 @@ const blankRet = (sourceId = '') => ({ lines: [], form: blankRetForm(), refund: 
 const blank = (owner = '') => ({
   owner,
   supplierId: '',
+  // ── Кто изготовил свои изделия (1.8.47) ──
+  // Относится к строкам с техкартой: их приход и есть выпуск, и бонус за штуку пойдёт
+  // этому сотруднику. '' — тот, кто проводит приход. 'other' в madeById значит, что имя
+  // вписали руками (madeByName): такого сотрудника в магазине нет, остаётся подпись
+  madeById: '',
+  madeByName: '',
   period: null, // период сверху; пусто — текущий месяц
   tab: 'journal', // journal · new · newRaw · balance · reports
   sub: 'add', // add · sel · finish — вкладка под таблицей
@@ -151,6 +157,8 @@ export const setPay = (patch) => setPrihod((s) => ({ pay: { ...s.pay, ...patch }
 // Приход оформлен — чистый лист. Выбранный поставщик и касса оплаты остаются:
 // следующую накладную того же поставщика часто принимают сразу
 export function resetDraft() {
+  // Изготовитель не сбрасывается вместе с накладной, как и поставщик: за смену печёт
+  // один и тот же человек, и выбирать его каждый раз заново незачем
   setPrihod((s) => ({ lines: [], checked: [], discAll: false, form: blankForm(), pay: blankPay(s.pay.sourceId), sub: 'add', flash: '', kuda: 'shop' }))
 }
 

@@ -583,6 +583,12 @@ export const PHARMACY_SCHEMA = [
   UPDATE products SET recipeMode = 'sale'
    WHERE recipeMode = 'production' AND NOT EXISTS (SELECT 1 FROM recipe r WHERE r.productId = products.id);
   `,
+  // ── Оклад за производство (версия 1.8.47) ──
+  // salaryProdC — дирамы постоянной части за работу в цеху. У производства теперь такая
+  // же пара, как у торговли: оклад и бонус (bonusMadeC за штуку). Ноль — как было
+  `
+  ALTER TABLE staff ADD COLUMN salaryProdC INTEGER NOT NULL DEFAULT 0;
+  `,
 ]
 
 // ── Общая база программы ──

@@ -291,7 +291,15 @@ export class ArrivalsService {
         const units = this.unitsOf(it, it.unitsPerPack)
         const v = await proizvestiIn(
           tx,
-          { productId: it.productId, units, src: 'shop', expiryDate: expiryByIndex[n] },
+          {
+            productId: it.productId,
+            units,
+            src: 'shop',
+            expiryDate: expiryByIndex[n],
+            // Кто изготовил (1.8.47) — на всю накладную один: за раз пекут одну партию
+            madeById: dto.madeById,
+            madeName: dto.madeByName,
+          },
           userId ?? null,
         )
         vypuski.push(v.id)

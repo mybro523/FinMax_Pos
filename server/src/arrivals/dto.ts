@@ -62,6 +62,12 @@ export class CreateArrivalDto {
   // пометка — по какой валюте и курсу считали. Пусто — приход в сомони, как раньше
   @IsOptional() @IsIn(['', 'tjs', 'usd']) currency?: string
   @IsOptional() @IsNumber() @Min(0) @Max(100000) rate?: number
+  // ── Кто изготовил свои изделия (1.8.47) ──
+  // Относится только к строкам с техкартой: их приход и есть выпуск. madeById —
+  // сотрудник из списка (ему пойдёт бонус за штуку), madeByName — имя, вписанное
+  // руками, когда изготовитель не заведён сотрудником. Не прислано — тот, кто провёл
+  @IsOptional() @IsString() @MaxLength(64) madeById?: string
+  @IsOptional() @IsString() @MaxLength(120) madeByName?: string
 
   @IsArray()
   @ArrayMinSize(1)

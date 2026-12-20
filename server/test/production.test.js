@@ -7,7 +7,9 @@
 //   • не хватает — отказ до того, как хоть что-то списали, с подсчётом «хватит на N»;
 //   • отмена возвращает сырьё туда, откуда его брали, а готовое снимает с полки;
 //   • продажа выпущенного товара сырьё второй раз НЕ списывает (loadSaleRecipes);
-//   • операции с кассы разбираются строго, права — как на сайте.
+//   • операции с кассы разбираются строго, права — как на сайте;
+//   • выпуск записывается на ИЗГОТОВИТЕЛЯ (1.8.47), а не на того, чей токен: торт печёт
+//     пекарь, а приход оформляет кассир — бонус за штуку должен уйти пекарю.
 //
 // Запуск: npm test (в папке server)
 require('reflect-metadata')
@@ -15,7 +17,7 @@ const test = require('node:test')
 const assert = require('node:assert/strict')
 const { Prisma } = require('@prisma/client')
 
-const { proizvestiIn, otmenitVypuskIn, GDE, KUDA_IDTI } = require('../dist/production/production.service')
+const { ProductionService, proizvestiIn, otmenitVypuskIn, GDE, KUDA_IDTI } = require('../dist/production/production.service')
 const { loadSaleRecipes, loadRecipes } = require('../dist/common/recipe')
 const { parseProduction, parseProductionDelete, OP_TYPES } = require('../dist/sync/payload')
 const { OP_PERMISSIONS, ALL_PERMISSIONS, ROLE_PRESETS } = require('../dist/auth/permissions')
@@ -25,7 +27,7 @@ const D = (x) => new Prisma.Decimal(x)
 const day = (s) => new Date(s + 'T00:00:00.000Z')
 
 // ── База в памяти: ровно то, что трогает выпуск ──
-function fakeDb({ products = [], batches = [], sklad = [], recipe = [], productions = [] } = {}) {
+function fakeDb({ products = [], batches = [], sklad = [], recipe = [], productions = [], users = [] } = {}) {
   let n = 0
   const nid = (p) => `${p}${++n}`
   const db = {
@@ -36,6 +38,8 @@ function fakeDb({ products = [], batches = [], sklad = [], recipe = [], producti
     sklad: sklad.map((b, i) => ({ id: nid('s'), arrivalId: null, createdAt: new Date(2026, 0, 1 + i), expiryDate: null, ...b })),
     recipe: recipe.map((r, i) => ({ ord: i, ...r })),
     productions: productions.slice(),
+    // Сотрудники магазина: по ним проверяется выбранный изготовитель (1.8.47)
+    users: users.map((u) => ({ active: true, fullName: '', ...u })),
     stamps: [],
   }
   const byWhere = (rows, where = {}) =>
@@ -113,6 +117,10 @@ function fakeDb({ products = [], batches = [], sklad = [], recipe = [], producti
         db.productions = db.productions.filter((p) => p.id !== where.id)
       },
     },
+    user: {
+      findUnique: async ({ where }) => db.users.find((u) => u.id === where.id) || null,
+      findMany: async ({ where } = {}) => byWhere(db.users, where).map((u) => ({ ...u })),
+    },
   }
   return { db, tx }
 }
@@ -133,8 +141,16 @@ const NA_SKLADE = [
   { productId: 'yaico', units: 30, cost: D(2), expiryDate: null },
 ]
 
-function pekarnya({ mode = 'production', recipe = TEHKARTA, sklad = NA_SKLADE, batches = [] } = {}) {
+// Пекарь с бонусом за штуку, кассир за прилавком и уволенный помощник
+const LYUDI = [
+  { id: 'u1', name: 'kassir', fullName: '' },
+  { id: 'u-pekar', name: 'ali', fullName: 'Алиев Али' },
+  { id: 'u-uvolen', name: 'nodir', fullName: 'Нодиров Нодир', active: false },
+]
+
+function pekarnya({ mode = 'production', recipe = TEHKARTA, sklad = NA_SKLADE, batches = [], users = LYUDI } = {}) {
   return fakeDb({
+    users,
     products: [
       { id: 'muka', name: 'Мука', unit: 'кг', unitsPerPack: 1000, cost: D(6) },
       { id: 'yaico', name: 'Яйцо', unit: 'шт', unitsPerPack: 1, cost: D(2) },
@@ -397,4 +413,73 @@ test('не хватило в работе — сказано, что перен�
     proizvestiIn(tx, { productId: 'tort', units: 100, src: 'sklad' }, null),
     (e) => !e.message.includes(KUDA_IDTI) && e.message.includes('на складе сырья'),
   )
+})
+
+// ── Кто изготовил (1.8.47) ──
+// Бонус за изготовленную штуку (1.8.42) считается по выпускам сотрудника. Пока выпуск
+// записывался на того, чей токен, бонус уходил кассиру, оформившему накладную. Теперь
+// изготовителя выбирают в приходе, а сервер записывает выпуск именно на него
+test('выпуск записывается на выбранного изготовителя, а не на того, чей токен', async () => {
+  const { db, tx } = pekarnya()
+  const doc = await proizvestiIn(tx, { productId: 'tort', units: 5, src: 'sklad', madeById: 'u-pekar' }, 'u1')
+
+  assert.equal(doc.userId, 'u-pekar')
+  // Сотрудник из списка — подпись именем не нужна: бонус начислится по номеру
+  assert.equal(doc.madeName, '')
+  assert.equal(db.productions[0].userId, 'u-pekar')
+})
+
+test('вписанное имя остаётся подписью, а выпуск — за тем, кто провёл', async () => {
+  const { tx } = pekarnya()
+  const doc = await proizvestiIn(tx, { productId: 'tort', units: 1, src: 'sklad', madeName: '  Шариф, помощник  ' }, 'u1')
+
+  // По подписи бонус начислить не за кем: такого сотрудника в магазине не завели
+  assert.equal(doc.userId, 'u1')
+  assert.equal(doc.madeName, 'Шариф, помощник')
+})
+
+test('сотрудника нет в магазине — выпуск за тем, кто провёл, и выпуск не срывается', async () => {
+  const { tx } = pekarnya()
+  const doc = await proizvestiIn(tx, { productId: 'tort', units: 1, src: 'sklad', madeById: 'u-net-takogo' }, 'u1')
+  assert.equal(doc.userId, 'u1')
+  assert.equal(doc.madeName, '')
+})
+
+test('выбран сотрудник — вписанное имя не сохраняется: двух изготовителей у выпуска нет', async () => {
+  const { tx } = pekarnya()
+  const doc = await proizvestiIn(tx, { productId: 'tort', units: 1, src: 'sklad', madeById: 'u-pekar', madeName: 'Шариф' }, 'u1')
+  assert.equal(doc.userId, 'u-pekar')
+  assert.equal(doc.madeName, '')
+})
+
+test('длинное имя обрезается до 120 знаков — как на кассе', async () => {
+  const { tx } = pekarnya()
+  const doc = await proizvestiIn(tx, { productId: 'tort', units: 1, src: 'sklad', madeName: 'Я'.repeat(200) }, 'u1')
+  assert.equal(doc.madeName.length, 120)
+})
+
+test('изготовитель приходит с кассы операцией выпуска', () => {
+  const now = new Date('2026-12-20T10:00:00.000Z')
+  const p = parseProduction({ id: 'v1', productId: 'tort', units: 1, madeById: 'u-pekar', madeName: '' }, now)
+  assert.equal(p.madeById, 'u-pekar')
+  assert.equal(p.madeName, '')
+  const podpis = parseProduction({ id: 'v2', productId: 'tort', units: 1, madeName: 'Шариф' }, now)
+  assert.equal(podpis.madeById, null)
+  assert.equal(podpis.madeName, 'Шариф')
+  // Мусор вместо номера — отказ, а не молчаливая запись на кассира
+  assert.throws(() => parseProduction({ id: 'v3', productId: 'tort', units: 1, madeById: 7 }, now), /изготовител/)
+})
+
+test('список изготовителей: только работающие, только имена, по видимому имени', async () => {
+  const { tx } = pekarnya()
+  const service = new ProductionService({ production: tx.production, user: tx.user })
+  const list = await service.makers()
+
+  // Уволенного нет; у кого полного имени нет — стоит по логину, а не первым
+  assert.deepEqual(list, [
+    { id: 'u-pekar', name: 'ali', fullName: 'Алиев Али' },
+    { id: 'u1', name: 'kassir', fullName: '' },
+  ])
+  // Ни окладов, ни бонусов: список видит и кассир, а чужие деньги не его дело
+  for (const u of list) assert.deepEqual(Object.keys(u).sort(), ['fullName', 'id', 'name'])
 })

@@ -10,13 +10,26 @@
 // Отказы — слово в слово как у сервера: касса без связи и сайт должны говорить одинаково.
 import { recipeOf } from '../catalog.mjs'
 import { bodyOf, checker, sumOk, unitsOk } from '../check.mjs'
-import { bad, inTx, newId, notFound } from '../db.mjs'
+import { bad, inTx, newId, notFound, q } from '../db.mjs'
 import { docByClientId, enqueue, liveDoc, putDoc } from '../docs.mjs'
 import { recordDocEdit } from '../edits.mjs'
 import { D, fromCents, fromCentsD, toCents } from '../money.mjs'
 import { isDrob, KG } from '../piece.mjs'
 import { move, productById, skladUnitsOf, unitsOf } from '../stock.mjs'
 import { uppOf } from '../units.mjs'
+
+// ── Кто изготовил (1.8.47) ──
+// Выпуск записывается на выбранного сотрудника, а не на того, кто оформил документ: торт
+// пёк пекарь, приход провёл кассир, а бонус за штуку должен достаться пекарю. Имя, вписанное
+// руками, остаётся подписью: начислить по ней бонус не за кем. Сотрудника могли удалить —
+// тогда выпуск остаётся за тем, кто его провёл, как было до 1.8.47
+function izgotovitel(db, ctx, madeById, madeName) {
+  const vybran = String(madeById || '').trim()
+  const row = vybran ? q(db, 'SELECT id, name, fullName FROM staff WHERE id = ?').get(vybran) : null
+  if (row) return { userId: row.id, madeName: '', user: { id: row.id, name: row.fullName || row.name } }
+  const imya = String(madeName || '').trim().slice(0, 120)
+  return { userId: ctx.user.id, madeName: imya, user: { id: ctx.user.id, name: ctx.user.name } }
+}
 
 // Количество словами — как у сервера (sklad.service.ts, unitsText): «1,5 кг», «7 шт», «2 уп + 3 шт»
 function kolvo(units, p) {
@@ -51,6 +64,9 @@ export function createProduction(ctx, raw) {
   const src = c.oneOf(dto.src, 'src', ['sklad', 'shop'], { optional: true }) || 'sklad'
   const expiryDate = c.str(dto.expiryDate, 'expiryDate', { optional: true })
   const note = c.str(dto.note, 'note', { optional: true })
+  // Кто изготовил (1.8.47)
+  const madeById = c.str(dto.madeById, 'madeById', { optional: true })
+  const madeName = c.str(dto.madeByName ?? dto.madeName, 'madeByName', { optional: true, max: 120 })
   c.done()
 
   return inTx(db, () => {
@@ -59,7 +75,7 @@ export function createProduction(ctx, raw) {
       const already = docByClientId(db, 'production', clientId)
       if (already) return already.body
     }
-    return vypustit(ctx, { opId: newId(), productId, units, src, expiryDate, note, clientId })
+    return vypustit(ctx, { opId: newId(), productId, units, src, expiryDate, note, clientId, madeById, madeName })
   })
 }
 
@@ -67,7 +83,7 @@ export function createProduction(ctx, raw) {
 // Общая часть: с 1.8.36 выпуск делает приход товара, который делают сами
 // (ops/arrival.mjs) — отдельной накладной у выпуска больше нет. Вызывается внутри
 // уже открытой транзакции: приход и выпуск должны лечь разом или никак
-export function vypustit(ctx, { opId, productId, units, src = 'sklad', expiryDate = null, note = '', clientId = null }) {
+export function vypustit(ctx, { opId, productId, units, src = 'sklad', expiryDate = null, note = '', clientId = null, madeById = '', madeName = '' }) {
   const { db, now } = ctx
   {
     unitsOk(units)
@@ -142,12 +158,14 @@ export function vypustit(ctx, { opId, productId, units, src = 'sklad', expiryDat
     )
 
     const id = newId()
+    const izg = izgotovitel(db, ctx, madeById, madeName)
     const body = {
       id,
       // Ключ повтора: копия сервера (с тем же ключом) потом заменит документ кассы
       clientId: clientId || id,
       date: new Date(now).toISOString(),
-      userId: ctx.user.id,
+      userId: izg.userId,
+      madeName: izg.madeName,
       productId: product.id,
       name: product.name,
       units,
@@ -156,7 +174,7 @@ export function vypustit(ctx, { opId, productId, units, src = 'sklad', expiryDat
       note: note || '',
       expiryDate: expiryDate || null,
       items: lines,
-      user: { id: ctx.user.id, name: ctx.user.name },
+      user: izg.user,
     }
     putDoc(db, 'production', body, { sync: 'pending', deviceId: ctx.deviceId })
     enqueue(db, {
@@ -165,7 +183,20 @@ export function vypustit(ctx, { opId, productId, units, src = 'sklad', expiryDat
       accountId: ctx.user.accountId,
       // Серверу — ЗАДАНИЕ (что и сколько выпустить), а не готовые строки списания:
       // по каким партиям это разойдётся и почём, он решает сам — как у списания
-      payload: { id, clientId: body.clientId, productId: product.id, units, src, expiryDate: body.expiryDate, note: body.note, date: body.date, deviceId: ctx.deviceId },
+      payload: {
+        id,
+        clientId: body.clientId,
+        productId: product.id,
+        units,
+        src,
+        expiryDate: body.expiryDate,
+        note: body.note,
+        date: body.date,
+        // Кто изготовил (1.8.47): сервер запишет выпуск на него же, а не на того, чей токен
+        madeById: izg.madeName ? '' : izg.userId,
+        madeName: izg.madeName,
+        deviceId: ctx.deviceId,
+      },
       now,
     })
     return body

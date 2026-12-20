@@ -40,9 +40,9 @@ test('приход из одних своих изделий не спрашив
 test('бонус за изготовленную штуку считается по выпускам и складывается с бонусом от продаж', () => {
   // 10 тортов по 5 сомони — 50 сомони сверх оклада и процента
   const z = zarplataKVydache({ salary: 1000, bonusPercent: 2, salesSum: 5000, bonusMade: 5, madeUnits: 10 })
-  assert.deepEqual(z, { salary: 1000, bonus: 100, bonusVypusk: 50, total: 1150 })
+  assert.deepEqual(z, { salary: 1000, bonus: 100, salaryProd: 0, bonusVypusk: 50, total: 1150 })
   // Бонус не задан — всё как было, лишнего не прибавится
-  assert.deepEqual(zarplataKVydache({ salary: 1000, bonusPercent: 0, salesSum: 5000 }), { salary: 1000, bonus: 0, bonusVypusk: 0, total: 1000 })
+  assert.deepEqual(zarplataKVydache({ salary: 1000, bonusPercent: 0, salesSum: 5000 }), { salary: 1000, bonus: 0, salaryProd: 0, bonusVypusk: 0, total: 1000 })
 
   const from = new Date('2026-12-01T00:00:00Z')
   const to = new Date('2027-01-01T00:00:00Z')

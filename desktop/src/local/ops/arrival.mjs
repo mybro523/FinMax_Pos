@@ -35,6 +35,10 @@ export function createArrival(ctx, raw) {
   // ── Валюта накладной (1.8.26) ──
   // Цены вводили в долларах: сюда они приходят уже пересчитанными в сомони, а валюта с
   // курсом остаётся пометкой на документе. Без доллара курс не храним
+  // Кто изготовил свои изделия (1.8.47): сотрудник из списка или имя руками. Относится
+  // только к строкам с техкартой — их приход и есть выпуск
+  const madeById = c.str(dto.madeById, 'madeById', { optional: true })
+  const madeByName = c.str(dto.madeByName, 'madeByName', { optional: true, max: 120 })
   const currency = c.oneOf(dto.currency ?? '', 'currency', ['', 'tjs', 'usd']) === 'usd' ? 'usd' : ''
   const rateAsked = c.num(dto.rate, 'rate', { optional: true, max: 100000 })
   const rate = currency === 'usd' && rateAsked > 0 ? rateAsked : null
@@ -165,6 +169,9 @@ export function createArrival(ctx, raw) {
         src: 'shop',
         expiryDate: expiry[n],
         clientId: `${arrivalId}:v${n}`,
+        // Кто изготовил (1.8.47): бонус за штуку пойдёт ему, а не тому, кто провёл приход
+        madeById,
+        madeName: madeByName,
       })
       // Строка прихода запоминает, во что торт обошёлся: по ней считаются отчёты
       lines[n] = { ...l, cost: D(v.cost).div(l.units).times(l.upp) }
