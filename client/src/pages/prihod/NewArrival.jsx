@@ -577,6 +577,12 @@ export default function NewArrival({ products, suppliers, onSaved, raw = false, 
                 // «В упаковке 1 шт». Штрихкод — мелкой строкой под названием, а не строкой карточки
                 const bezSkidki = num(l.disc) > 0 ? '' : ' cell-hide'
                 const prostayaUpak = !l.div && !packChanged(l) ? ' cell-hide' : ''
+                // Своё изделие (1.8.46): цены поставщика у него нет — за торт не платят.
+                // Ноль в денежных клетках читался как «купили за ноль», поэтому там прочерк.
+                // Розничная цена и сумма в рознице остаются: их вписывают, и они настоящие.
+                // Модуль «Сырьё и состав» выключен — своих изделий не бывает вовсе: торт
+                // покупают, цену поставщика у него спрашивают, и прятать её нельзя
+                const svoya = rawOn && svoyaStroka(l)
                 return (
                   <tr key={l.key} className={cls} onClick={() => editLine(l)} title={t('Открыть строку в форме')}>
                     <td className="prh-c-chk cell-check" onClick={(e) => e.stopPropagation()}>
@@ -593,11 +599,11 @@ export default function NewArrival({ products, suppliers, onSaved, raw = false, 
                     <td className="num" data-label={t('Кол-во')}><b>{qtyText(l, t)}</b></td>
                     {/* Строку вводили по доллару (1.8.37): под сомони — то, что вписали в валюте */}
                     <td className="num" data-label={t('Цена')}>
-                      {n2(num(l.base))}
-                      {l.cur === 'usd' && String(l.usd ?? '').trim() !== '' && <div className="tag-cat prh-c-usd" data-testid="prh-row-usd">${n2(num(l.usd))}</div>}
+                      {svoya ? '—' : n2(num(l.base))}
+                      {!svoya && l.cur === 'usd' && String(l.usd ?? '').trim() !== '' && <div className="tag-cat prh-c-usd" data-testid="prh-row-usd">${n2(num(l.usd))}</div>}
                     </td>
                     <td className={'num' + bezSkidki} data-label={t('Скидка')}>{num(l.disc) > 0 ? pct(l.disc) : '—'}</td>
-                    <td className={'num' + bezSkidki} data-label={t('Цена со скидкой')}>{n2(lineCost(l))}</td>
+                    <td className={'num' + bezSkidki} data-label={t('Цена со скидкой')}>{svoya ? '—' : n2(lineCost(l))}</td>
                     <td className={'num' + (num(l.price) !== l.price0 ? ' prh-changed' : '')} data-label={t('Розн. цена')} title={num(l.price) !== l.price0 ? `${t('Было')}: ${money(l.price0)}` : undefined}>
                       {n2(num(l.price))}
                       {/* Цена продажи в долларах (1.8.37): товар будет продаваться по доллару */}
@@ -606,7 +612,7 @@ export default function NewArrival({ products, suppliers, onSaved, raw = false, 
                       {/* Своя цена за 1 шт (1.5.11) — второй строкой; у долларового её не бывает */}
                       {l.cur !== 'usd' && ownPiece(l) !== null && <div className={'tag-cat' + (pieceChanged(l) ? ' prh-changed' : '')}>{n2(ownPiece(l))}/{t(l.ves ? l.unit : 'шт')}</div>}
                     </td>
-                    <td className="num" data-label={t('Итого')}><b>{n2(lineTotal(l))}</b></td>
+                    <td className="num" data-label={t('Итого')}><b>{svoya ? '—' : n2(lineTotal(l))}</b></td>
                     <td className="num" data-label={t('Сумма в рознице')}>{n2(lineRetail(l))}</td>
                     <td className="prh-c-act cell-actions" onClick={(e) => e.stopPropagation()}>
                       <button type="button" className="btn ghost sm icon" onClick={() => removeLine(l.key)} title={t('Убрать из прихода')} aria-label={`${t('Убрать из прихода')}: ${l.name}`}>
@@ -631,11 +637,11 @@ export default function NewArrival({ products, suppliers, onSaved, raw = false, 
                   <td colSpan={srokOn ? 6 : 5}>{t('Итого')}: {s.count} {t('поз.')}</td>
                   <td className="num" data-label={t('Кол-во')}>{n2(s.packs)}</td>
                   {/* Без скидки «Сумма» равна «Итого», а «Скидка» — прочерк: на телефоне их нет */}
-                  <td className={'num' + (s.discount > 0 ? '' : ' cell-hide')} data-label={t('Сумма')}>{n2(s.base)}</td>
+                  <td className={'num' + (s.discount > 0 ? '' : ' cell-hide')} data-label={t('Сумма')}>{vsyoSvoyo ? '—' : n2(s.base)}</td>
                   <td className={'num' + (s.discount > 0 ? '' : ' cell-hide')} data-label={t('Скидка')}>{s.discount > 0 ? pct(s.discountPct) : '—'}</td>
                   <td className="cell-hide"></td>
                   <td className="cell-hide"></td>
-                  <td className="num" data-label={t('Итого')}>{n2(s.total)}</td>
+                  <td className="num" data-label={t('Итого')}>{vsyoSvoyo ? '—' : n2(s.total)}</td>
                   <td className="num" data-label={t('Сумма в рознице')}>{n2(s.retail)}</td>
                   <td className="cell-hide"></td>
                 </tr>
@@ -656,11 +662,17 @@ export default function NewArrival({ products, suppliers, onSaved, raw = false, 
         <dl>
           <div><dt>{t('Позиций')}</dt><dd>{s.count}</dd></div>
           <div><dt>{t('Кол-во')}</dt><dd>{n2(s.packs)}</dd></div>
-          <div><dt>{t('Сумма')}</dt><dd>{money(s.base)}</dd></div>
-          <div><dt>{t('Скидка')}</dt><dd>{pct(s.discountPct)}{s.discount > 0 ? ` · ${money(s.discount)}` : ''}</dd></div>
-          <div className="prh-sum-total"><dt>{t('Итого')}</dt><dd>{money(s.total)}</dd></div>
-          <div><dt>{t('Ожидаемая наценка')}</dt><dd>{pct(s.markupPct)} · {money(s.markup)}</dd></div>
-          <div><dt>{t('Ожидаемая выручка')}</dt><dd>{money(s.retail)}</dd></div>
+          {/* Своя накладная (1.8.46): закупки не было — денежных строк тут нет. Остаётся
+              то, что правда есть: позиции, количество и ожидаемая выручка. Наценку тоже
+              убираем: считать её не от чего, закупочная цена — ноль */}
+          {!vsyoSvoyo && (<>
+            <div><dt>{t('Сумма')}</dt><dd>{money(s.base)}</dd></div>
+            <div><dt>{t('Скидка')}</dt><dd>{pct(s.discountPct)}{s.discount > 0 ? ` · ${money(s.discount)}` : ''}</dd></div>
+            <div className="prh-sum-total"><dt>{t('Итого')}</dt><dd>{money(s.total)}</dd></div>
+            <div><dt>{t('Ожидаемая наценка')}</dt><dd>{pct(s.markupPct)} · {money(s.markup)}</dd></div>
+          </>)}
+          {/* Без денежных строк выручка — единственный итог накладной, её и выделяем */}
+          <div className={vsyoSvoyo ? 'prh-sum-total' : undefined}><dt>{t('Ожидаемая выручка')}</dt><dd>{money(s.retail)}</dd></div>
         </dl>
       </aside>}
 
@@ -1443,18 +1455,25 @@ function FinishPanel({ suppliers, sup, total, lines, dialog, toast, onSaved, edi
           <KudaBlock />
         </div>
         <div className="prh-finish-total">
-          <span>{t('К оплате поставщику')}</span>
-          <b>{money(total)}</b>
-          {/* Строки по доллару: рядом — сколько из этой суммы в валюте (платим-то в ней) */}
-          {estUsdLines && kurs > 0 && (
-            <span className="prh-note" data-testid="prh-total-usd">{t('по доллару')}: ${n2(tjsToUsd(usdTjs, st.rate))} · {t('курс')} {n2(kurs)}</span>
-          )}
+          {/* ── Своя накладная — без денег (1.8.46, просьба владельца) ──
+              За свои изделия поставщику не платят, и сумма тут всегда ноль. «К оплате
+              поставщику 0 сомони» читалось как ошибка, поэтому у такой накладной денег
+              не показываем вовсе: остаётся кнопка «Оприходовать». Хватит одной покупной
+              строки — сумма возвращается, за неё деньги отдают */}
+          {!vsyoSvoyo && (<>
+            <span>{t('К оплате поставщику')}</span>
+            <b>{money(total)}</b>
+            {/* Строки по доллару: рядом — сколько из этой суммы в валюте (платим-то в ней) */}
+            {estUsdLines && kurs > 0 && (
+              <span className="prh-note" data-testid="prh-total-usd">{t('по доллару')}: ${n2(tjsToUsd(usdTjs, st.rate))} · {t('курс')} {n2(kurs)}</span>
+            )}
+          </>)}
           {st.kuda === 'sklad' && can('sklad.view') && (
             <span className="badge low" data-testid="prh-na-sklad" style={{ alignSelf: 'flex-start' }}>
               {st.rejim === 'syrio' ? t('Сырьё — на склад сырья') : t('Товар — на склад')}
             </span>
           )}
-          <small>{lines.length} {t('поз.')}{sup ? ` · ${sup.name}` : ''}</small>
+          {!vsyoSvoyo && <small>{lines.length} {t('поз.')}{sup ? ` · ${sup.name}` : ''}</small>}
           <button type="button" className="btn green big" data-tour="af.submit" disabled={!lines.length} onClick={submit}>
             <span className="ic"><LuCheck size={18} /></span> {t('Оприходовать')}
           </button>
