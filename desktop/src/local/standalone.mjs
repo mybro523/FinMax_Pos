@@ -29,7 +29,9 @@ export const isStandaloneDb = (db) => getMeta(db, 'standalone') === '1'
 // Список сверяет проверка (test/local-standalone.test.mjs): разойдётся — она упадёт
 export const ALL_PERMISSIONS = [
   'pos.sell', 'pos.discount', 'pos.debt', 'pos.defer', 'returns.view', 'returns.create', 'discounts.view', 'products.view',
-  'products.create', 'products.edit', 'products.delete', 'products.history', 'products.labels', 'arrivals.view', 'arrivals.create',
+  'products.create', 'products.edit', 'products.delete', 'products.merge', 'products.history', 'products.labels',
+  // Сырьё: свои права вместо чужих (1.8.48) — порядок тот же, что на сервере
+  'raw.view', 'raw.recipe', 'arrivals.view', 'arrivals.create',
   'arrivals.edit', 'arrivals.debt', 'arrivals.return', 'sklad.view', 'sklad.move', 'expiry.view',
   // Выпуск продукции (1.8.33) — порядок тот же, что на сервере (сверяет проверка)
   'production.view', 'production.create', 'production.delete',
@@ -37,25 +39,48 @@ export const ALL_PERMISSIONS = [
   'inventory.count', 'inventory.apply', 'deferred.view', 'deferred.manage', 'orders.view', 'dashboard.view', 'shift.view',
   'shift.open', 'shift.cash', 'shift.others', 'shift.closeAny', 'debts.view', 'debts.pay', 'customers.create', 'customers.delete',
   'suppliers.view', 'suppliers.edit', 'suppliers.pay', 'suppliers.delete', 'expenses.view', 'expenses.create', 'expenses.edit',
-  'incomes.view', 'incomes.create', 'incomes.edit', 'reports.view', 'reports.export', 'settings.categories',
+  'incomes.view', 'incomes.create', 'incomes.edit', 'reports.view', 'reports.opu', 'reports.export',
+  // Сотрудники, роли, пин-код, фискальный принтер, «стереть данные», отмена действий и
+  // выгрузка в Excel — права с 1.8.48 (порядок тот же, что на сервере)
+  'team.view', 'team.edit', 'team.salary', 'roles.view', 'roles.edit', 'settings.categories',
   'settings.expenseCategories', 'settings.incomeCategories', 'settings.payServices', 'settings.print', 'settings.devices',
+  'settings.pin', 'settings.fiskal',
   // История активности (1.8.26) — порядок тот же, что на сервере (сверяет проверка)
-  'settings.backup', 'activity.view', 'profile.password',
+  'settings.backup', 'settings.reset', 'activity.view', 'activity.delete', 'profile.password', 'export.data',
 ]
 export const SYSTEM_CASHIER = { name: 'Кассир', description: 'Приём оплаты и кассовые операции' }
 export const OWNER_ROLE = { name: 'Владелец', description: 'Все права. Роль нельзя изменить или удалить' }
+// Заготовки ролей — как на сервере (ROLE_PRESETS там же)
+const NE_ZAVEDUYUSHCHEMU = new Set([
+  'settings.backup',
+  'settings.devices',
+  'settings.pin',
+  'settings.fiskal',
+  'settings.reset',
+  'activity.view',
+  'activity.delete',
+  'team.edit',
+  'roles.edit',
+])
+const NE_NABLYUDATELYU = new Set(['activity.view', 'team.view', 'roles.view'])
 export const ROLE_PRESETS = [
   {
     name: 'Заведующий',
-    description: 'Склад, финансы и настройки магазина, кроме резервной копии и устройств',
-    // История активности даёт удалять чеки и документы — это только для владельца
-    permissions: ALL_PERMISSIONS.filter((k) => k !== 'settings.backup' && k !== 'settings.devices' && k !== 'activity.view'),
+    description: 'Склад, финансы и настройки магазина, кроме копий, устройств и управления людьми',
+    permissions: ALL_PERMISSIONS.filter((k) => !NE_ZAVEDUYUSHCHEMU.has(k)),
   },
   {
     name: 'Наблюдатель',
     description: 'Только просмотр: панель, журналы и отчёты без права что-либо менять',
-    // activity.view хоть и оканчивается на «.view», но через неё удаляют документы — наблюдателю нельзя
-    permissions: ALL_PERMISSIONS.filter((k) => (k.endsWith('.view') && k !== 'activity.view') || k === 'shift.others' || k === 'profile.password'),
+    // activity.view хоть и оканчивается на «.view», но через неё отменяют действия — наблюдателю нельзя
+    permissions: ALL_PERMISSIONS.filter(
+      (k) =>
+        (k.endsWith('.view') && !NE_NABLYUDATELYU.has(k)) ||
+        k === 'shift.others' ||
+        k === 'profile.password' ||
+        k === 'reports.opu' ||
+        k === 'export.data',
+    ),
   },
 ]
 

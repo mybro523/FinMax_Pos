@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common'
+import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common'
 import { Prisma } from '@prisma/admin-client'
 import { AdminDbService } from '../admin/admin-db.service'
 import { AccountCache } from '../admin/account-cache.service'
@@ -10,7 +10,11 @@ import {
   ROLE_PRESETS,
   SYSTEM_CASHIER,
   isPermission,
+  hasPerm,
+  isOwner,
 } from '../auth/permissions'
+import type { Actor } from '../auth/permissions'
+import { offPerms } from '../common/moduli'
 import { CreateRoleDto, UpdateRoleDto } from './dto'
 import { PrismaService } from '../prisma/prisma.service'
 import { forgetStamps, same, stamp } from '../common/stamps'
@@ -112,9 +116,10 @@ export class RolesService {
     return this.admin.role.findFirst({ where: { id, pharmacyId } })
   }
 
-  async create(pharmacyId: string, dto: CreateRoleDto): Promise<RoleView> {
+  async create(pharmacyId: string, dto: CreateRoleDto, actor?: Actor): Promise<RoleView> {
     const name = cleanName(dto.name)
     const permissions = cleanPermissions(dto.permissions)
+    svoiPrava(actor, permissions)
     try {
       const r = await this.admin.role.create({
         data: { pharmacyId, name, description: cleanDesc(dto.description), permissions },
@@ -127,7 +132,7 @@ export class RolesService {
     }
   }
 
-  async update(pharmacyId: string, id: string, dto: UpdateRoleDto): Promise<RoleView> {
+  async update(pharmacyId: string, id: string, dto: UpdateRoleDto, actor?: Actor): Promise<RoleView> {
     if (id === OWNER_ROLE.id) throw new BadRequestException('Права владельца изменить нельзя')
     const r = await this.find(pharmacyId, id)
     if (!r) throw new NotFoundException('Роль не найдена')
@@ -137,7 +142,13 @@ export class RolesService {
       data.name = cleanName(dto.name)
     }
     if (dto.description !== undefined) data.description = cleanDesc(dto.description)
-    if (dto.permissions !== undefined) data.permissions = cleanPermissions(dto.permissions)
+    if (dto.permissions !== undefined) {
+      const permissions = cleanPermissions(dto.permissions)
+      // Право, которого у правящего нет, он не может ни добавить в роль, ни отнять у неё:
+      // иначе через чужую роль он выдал бы его себе или запер бы ею владельца
+      svoiPrava(actor, [...permissions.filter((k) => !r.permissions.includes(k)), ...r.permissions.filter((k) => !permissions.includes(k))])
+      data.permissions = permissions
+    }
     try {
       const u = await this.admin.role.update({ where: { id }, data, include: { _count: { select: { accounts: true } } } })
       // Когда правили поля роли: касса без связи могла править её же (sync/team.ts). Отметка —
@@ -186,6 +197,18 @@ function cleanName(raw: unknown) {
 
 function cleanDesc(raw: unknown) {
   return String(raw ?? '').trim().slice(0, MAX_DESC)
+}
+
+// ── Не выдать себе лишнего (1.8.48) ──
+// «Роли и права» теперь можно доверить сотруднику. Если бы он мог положить в роль любое
+// право, он добавил бы себе резервную копию или кадры и стал бы владельцем в обход него.
+// Поэтому не владелец трогает только те права, которые есть у него самого. Права
+// выключенных модулей (1.8.1) в счёт не идут: их нет ни у кого, включая владельца
+function svoiPrava(actor: Actor | undefined, keys: string[]) {
+  if (!actor || isOwner(actor)) return
+  const off = offPerms(actor.modulesOff)
+  const lishnie = keys.filter((k) => !off.has(k) && !hasPerm(actor, k))
+  if (lishnie.length) throw new ForbiddenException(`Этих прав нет у вас самих — распоряжаться ими нельзя: ${lishnie.slice(0, 3).join(', ')}`)
 }
 
 function cleanPermissions(raw: unknown) {

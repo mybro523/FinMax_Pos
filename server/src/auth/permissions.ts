@@ -34,8 +34,13 @@ export const PERMISSION_GROUPS: PermissionGroup[] = [
       ['products.create', 'Товары: завести товар'],
       ['products.edit', 'Товары: изменить карточку и цены'],
       ['products.delete', 'Товары: удалить'],
+      ['products.merge', 'Товары: объединить одинаковые'],
       ['products.history', 'Товары: история движения'],
       ['products.labels', 'Товары: печать ценников'],
+      // Сырьё (1.8.48): свои права вместо чужих. «Сырьё» и «Склад сырья» — разделы меню,
+      // техкарта — редактор состава в карточке товара. Живут под модулем «Сырьё и состав»
+      ['raw.view', 'Сырьё: разделы «Сырьё» и «Склад сырья»'],
+      ['raw.recipe', 'Сырьё: техкарта — из чего сделан товар'],
       ['arrivals.view', 'Приход товара: просмотр'],
       ['arrivals.create', 'Приход товара: оформить приход'],
       ['arrivals.edit', 'Приход товара: изменить и удалить'],
@@ -84,6 +89,8 @@ export const PERMISSION_GROUPS: PermissionGroup[] = [
       ['incomes.create', 'Доходы: внести доход'],
       ['incomes.edit', 'Доходы: изменить и удалить'],
       ['reports.view', 'Отчёты: просмотр'],
+      // Отчёт ОПУ (1.8.48): отдельно от «Отчёта продажи» — в нём видно прибыль магазина
+      ['reports.opu', 'Отчёт ОПУ: прибыль и убытки'],
       ['reports.export', 'Отчёты: выгрузка CSV'],
     ],
   },
@@ -91,16 +98,34 @@ export const PERMISSION_GROUPS: PermissionGroup[] = [
     key: 'admin',
     title: 'Управление',
     items: [
+      // ── Сотрудники и роли (1.8.48) ──
+      // Раньше оба раздела были «только владелец», и доверить кадры заведующему было
+      // нельзя. Теперь это обычные права — а чтобы ими нельзя было поднять себя до
+      // владельца, сервер не даёт никому, кроме владельца, трогать владельца и выдавать
+      // права, которых нет у него самого (users.service, roles.service)
+      ['team.view', 'Сотрудники: просмотр списка'],
+      ['team.edit', 'Сотрудники: завести, изменить, уволить'],
+      ['team.salary', 'Сотрудники: оклад, бонусы и начисленное'],
+      ['roles.view', 'Роли и права: просмотр'],
+      ['roles.edit', 'Роли и права: заводить роли и менять права'],
       ['settings.categories', 'Настройки: категории товаров'],
       ['settings.expenseCategories', 'Настройки: статьи расходов'],
       ['settings.incomeCategories', 'Настройки: статьи доходов'],
       ['settings.payServices', 'Настройки: сервисы перевода'],
       ['settings.print', 'Настройки: печать и данные чека'],
       ['settings.devices', 'Настройки: кассы и устройства'],
+      // Пин-код кассы (1.8.42) и фискальный принтер (1.8.21) — свои права с 1.8.48
+      ['settings.pin', 'Настройки: пин-код кассы'],
+      ['settings.fiskal', 'Настройки: фискальный принтер'],
       ['settings.backup', 'Настройки: резервная копия'],
-      // История активности (1.8.26): кто что делал в магазине и удаление ошибочных записей
+      ['settings.reset', 'Настройки: стереть данные магазина'],
+      // История активности (1.8.26): кто что делал в магазине. С 1.8.48 отмена действия —
+      // своё право: одно нажатие там убирает смену с чеками, и просмотра для этого мало
       ['activity.view', 'Настройки: история активности'],
+      ['activity.delete', 'Настройки: отменять действия в истории'],
       ['profile.password', 'Настройки: сменить свой пароль'],
+      // Выгрузка в Excel и печать списков (1.8.48): кнопки в шапке разделов
+      ['export.data', 'Выгрузка в Excel и печать списков'],
     ],
   },
 ]
@@ -122,23 +147,51 @@ export const CASHIER_DEFAULT: string[] = [
   'shift.view',
   'shift.open',
   'shift.cash',
+  // Кнопки «Экспорт Excel» и «Печать» в шапке разделов были открыты всем до 1.8.48 —
+  // у кассира они есть в его смене
+  'export.data',
 ]
 
 // Заготовки, которые заводятся вместе с системными ролями. Их можно переименовать,
 // перенастроить или удалить
+// Чего нет у заведующего (1.8.48): ключи от магазина как такового. Копия базы, кассы и
+// устройства, пин-код, фискальный принтер, «стереть данные», отмена действий в истории,
+// удаление смены, кадры и права — это решения владельца. Смотреть людей и их оклады
+// заведующий может: он считает зарплату
+const NE_ZAVEDUYUSHCHEMU = new Set([
+  'settings.backup',
+  'settings.devices',
+  'settings.pin',
+  'settings.fiskal',
+  'settings.reset',
+  'activity.view',
+  'activity.delete',
+  'team.edit',
+  'roles.edit',
+])
+// Наблюдатель смотрит магазин, а не людей: список сотрудников и роли — не его дело.
+// activity.view хоть и оканчивается на «.view», но через историю отменяют действия
+const NE_NABLYUDATELYU = new Set(['activity.view', 'team.view', 'roles.view'])
+
 export const ROLE_PRESETS: { name: string; description: string; permissions: string[] }[] = [
   {
     name: 'Заведующий',
-    description: 'Склад, финансы и настройки магазина, кроме резервной копии и устройств',
-    // История активности даёт удалять чеки и документы — это только для владельца
-    permissions: ALL_PERMISSIONS.filter((k) => k !== 'settings.backup' && k !== 'settings.devices' && k !== 'activity.view'),
+    description: 'Склад, финансы и настройки магазина, кроме копий, устройств и управления людьми',
+    permissions: ALL_PERMISSIONS.filter((k) => !NE_ZAVEDUYUSHCHEMU.has(k)),
   },
   {
     name: 'Наблюдатель',
     description: 'Только просмотр: панель, журналы и отчёты без права что-либо менять',
-    // Свой пароль наблюдатель меняет сам: это не действие с данными магазина
-    // activity.view хоть и оканчивается на «.view», но через неё удаляют документы — наблюдателю нельзя
-    permissions: ALL_PERMISSIONS.filter((k) => (k.endsWith('.view') && k !== 'activity.view') || k === 'shift.others' || k === 'profile.password'),
+    // Свой пароль наблюдатель меняет сам: это не действие с данными магазина.
+    // Отчёт ОПУ и выгрузка в Excel — тоже просмотр, хоть и не оканчиваются на «.view»
+    permissions: ALL_PERMISSIONS.filter(
+      (k) =>
+        (k.endsWith('.view') && !NE_NABLYUDATELYU.has(k)) ||
+        k === 'shift.others' ||
+        k === 'profile.password' ||
+        k === 'reports.opu' ||
+        k === 'export.data',
+    ),
   },
 ]
 
@@ -246,12 +299,13 @@ export const OP_PERMISSIONS: Record<string, string[]> = {
   'inventory.count': ['inventory.count'],
   'inventory.apply': ['inventory.apply'],
   'inventory.delete': ['inventory.count'],
-  // Сотрудники и роли (1.4.16) — только владелец, как на сайте (@Roles('founder')). Такого
-  // права нет ни в одной роли: hasPerm пропускает только владельца
-  'user.create': [OWNER_ONLY],
-  'user.update': [OWNER_ONLY],
-  'user.delete': [OWNER_ONLY],
-  'role.create': [OWNER_ONLY],
-  'role.update': [OWNER_ONLY],
-  'role.delete': [OWNER_ONLY],
+  // Сотрудники и роли: с 1.8.48 — права, а не «только владелец». Сами проверки «кого и
+  // кому можно» делает тот же код, что и на сайте (users.service, roles.service): касса
+  // прислала операцию — сервер применяет её от имени того, кто её сделал
+  'user.create': ['team.edit'],
+  'user.update': ['team.edit'],
+  'user.delete': ['team.edit'],
+  'role.create': ['roles.edit'],
+  'role.update': ['roles.edit'],
+  'role.delete': ['roles.edit'],
 }

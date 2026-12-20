@@ -2,7 +2,6 @@ import { Body, Controller, Delete, Get, Param, Post } from '@nestjs/common'
 import { ShiftsService } from './shifts.service'
 import { DocsService } from '../activity/docs.service'
 import { CurrentUser, Perm } from '../auth/decorators'
-import { OWNER_ONLY } from '../auth/permissions'
 import { OpenShiftDto, CloseShiftDto } from './dto'
 
 @Controller('shifts')
@@ -30,9 +29,11 @@ export class ShiftsController {
   // ── Удалить смену со всем, что в ней лежит (1.8.34) ──
   // Чеки, возвраты, расходы, движения денег и погашения долгов уходят вместе с ней, каждый
   // своим разделом: товар возвращается на полку, деньги в кассу, долги на место. Одно
-  // нажатие убирает день работы — поэтому только владелец
+  // нажатие убирает день работы — поэтому право «Настройки: отменять действия в истории»
+  // (1.8.48; до неё — только владелец): удаление идёт одной дверью, и смену в интерфейсе
+  // убирают именно оттуда (ActivityPanel → DELETE /activity/<id>)
   @Delete(':id')
-  @Perm(OWNER_ONLY)
+  @Perm('activity.delete')
   remove(@Param('id') id: string) {
     return this.docs.removeShift(id)
   }

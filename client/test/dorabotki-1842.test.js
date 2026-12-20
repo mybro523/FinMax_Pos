@@ -100,7 +100,8 @@ test('окно пина: отпечатка в браузере нет, пров
 
 test('пин задаёт владелец в настройках, и только там, где есть сервер', () => {
   const s = SRC('pages', 'Settings.jsx')
-  assert.match(s, /\{user\?\.role === 'founder' && !user\?\.standalone && <PinPanel \/>\}/)
+  // 1.8.48: вместо «только владелец» — право «Настройки: пин-код кассы»
+  assert.match(s, /\{can\('settings\.pin'\) && !user\?\.standalone && <PinPanel \/>\}/)
   const p = SRC('components', 'PinPanel.jsx')
   assert.match(p, /api\.post\('\/shop\/pos-pin', \{ pin \}\)/)
   assert.match(p, /api\.post\('\/shop\/pos-pin', \{ pin: '' \}\)/, 'пин можно и снять')

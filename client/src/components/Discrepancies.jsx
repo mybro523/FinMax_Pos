@@ -6,7 +6,7 @@ import { fmtShort } from '../lib/time'
 import { useT } from '../lib/i18n'
 import { useDialog, useToast } from './ui'
 import { discrepancyAdvice, discrepancyDetail, discrepancyTitle, noteOf } from '../lib/discrepancy'
-import { getUser } from '../db/auth'
+import { getUser, useCan } from '../db/auth'
 
 // ── Расхождения с касс ──
 // Касса в программе для Windows работает и без интернета. Её чеки сервер принимает
@@ -20,6 +20,7 @@ import { getUser } from '../db/auth'
 // что уже показано, и не пугаем полосой «нет связи».
 export default function Discrepancies() {
   const t = useT()
+  const can = useCan()
   const toast = useToast()
   const dialog = useDialog()
   const [list, setList] = useState([])
@@ -116,7 +117,7 @@ export default function Discrepancies() {
             </div>
             <div className="rash-acts" style={{ display: 'flex', gap: 8, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
               {canMerge(d) && (
-                <button className="btn" disabled={busy === d.id} onClick={() => merge(d)}>
+                <button className="btn" disabled={busy === d.id || !can('products.merge')} title={can('products.merge') ? undefined : t('Нет права объединять карточки')} onClick={() => merge(d)}>
                   {t('Объединить')}
                 </button>
               )}

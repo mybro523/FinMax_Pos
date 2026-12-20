@@ -24,7 +24,8 @@ import emblem from '../assets/brand/emblem-64.png'
 // по нему строятся плитки, маршруты, туры, обучение и окно «Меню» кассира.
 //
 // perm — право, без которого раздел закрыт (плитка серая, адрес уводит на главный
-// экран). owner — только владелец магазина. main — главное действие, золотая плитка.
+// экран). also — второе право, нужное вместе с первым («Склад сырья» — и склад, и
+// сырьё). main — главное действие, золотая плитка.
 // Порядок — как попросил владелец магазина (1.5.5), слева направо и сверху вниз: сетка
 // меню — 6 колонок × 4 ряда, касса занимает две клетки, и 23 раздела встают в неё ровно.
 // 1.8.0: добавился «Склад» — сетка 5 × 5 (24 раздела, касса — две клетки), тоже ровно.
@@ -43,13 +44,13 @@ export const NAV = [
   { to: '/products', label: 'Товары', Icon: LuPill, perm: 'products.view' },
   // Сырьё (1.8.30) — свой раздел рядом с «Товарами»: тот же экран, отбор «не для продажи».
   // Живёт под модулем «Сырьё и состав» (lib/moduli.js): выключен — плитки и адреса нет
-  { to: '/syrio', label: 'Сырьё', Icon: LuWheat, perm: 'products.view', noPic: true },
+  { to: '/syrio', label: 'Сырьё', Icon: LuWheat, perm: 'raw.view', noPic: true },
   { to: '/sklad', label: 'Склад', Icon: LuWarehouse, perm: 'sklad.view', noPic: true },
   // Склад сырья (1.8.43) — рядом со «Складом»: тот же экран, отбор «не для продажи».
   // Живёт сразу под двумя модулями — «Склад» и «Сырьё и состав» (lib/moduli.js).
   // Значок — коробки, а не колос: колос уже у «Сырья», и две одинаковые плитки
   // подряд в меню не различить
-  { to: '/sklad-syrio', label: 'Склад сырья', Icon: LuBoxes, perm: 'sklad.view', noPic: true },
+  { to: '/sklad-syrio', label: 'Склад сырья', Icon: LuBoxes, perm: 'sklad.view', also: 'raw.view', noPic: true },
   { to: '/returns', label: 'Возврат товара', Icon: LuUndo2, perm: 'returns.view' },
   { to: '/writeoffs', label: 'Списание', Icon: LuTrash2, perm: 'writeoffs.view' },
   { to: '/expiry', label: 'Срок годности', Icon: LuCalendarClock, perm: 'expiry.view', expiryBadge: true },
@@ -60,9 +61,9 @@ export const NAV = [
   { to: '/incomes', label: 'Доходы', Icon: LuCoins, perm: 'incomes.view' },
   { to: '/expenses', label: 'Расходы', Icon: LuHandCoins, perm: 'expenses.view' },
   // На плитке — коротко (1.7.7, просьба владельца); внутри раздела — «Отчёт о прибылях и убытках»
-  { to: '/reports', label: 'Отчёт ОПУ', Icon: LuTrendingUp, perm: 'reports.view' },
-  { to: '/employees', label: 'Сотрудники', Icon: LuUsers, owner: true },
-  { to: '/roles', label: 'Роли и права', Icon: LuShieldCheck, owner: true },
+  { to: '/reports', label: 'Отчёт ОПУ', Icon: LuTrendingUp, perm: 'reports.opu' },
+  { to: '/employees', label: 'Сотрудники', Icon: LuUsers, perm: 'team.view' },
+  { to: '/roles', label: 'Роли и права', Icon: LuShieldCheck, perm: 'roles.view' },
   // Обучение — не рабочий раздел: в него заходят, когда забыли, как что-то делается
   { to: '/obuchenie', label: 'Обучение', Icon: LuGraduationCap, help: true },
   { to: '/settings', label: 'Настройки', Icon: LuSettings },
@@ -72,7 +73,7 @@ export const NAV = [
 // показывается нигде — ни плиткой, ни серым, ни в «Меню» кассира
 export const navShown = (user, n) => routeOn(user, n.to)
 // Открыт ли раздел этому сотруднику
-export const allowedNav = (user, n) => navShown(user, n) && (n.owner ? user?.role === 'founder' : !n.perm || can(user, n.perm))
+export const allowedNav = (user, n) => navShown(user, n) && (!n.perm || can(user, n.perm)) && (!n.also || can(user, n.also))
 
 // Значок раздела, которого нет в меню (у остальных — значок их плитки)
 const EXTRA_ICONS = { '/about': LuInfo }

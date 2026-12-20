@@ -589,6 +589,37 @@ export const PHARMACY_SCHEMA = [
   `
   ALTER TABLE staff ADD COLUMN salaryProdC INTEGER NOT NULL DEFAULT 0;
   `,
+  // ── Новые права в уже заведённых ролях (версия 1.8.48) ──
+  // Роль хранит права списком ключей. Новое право появляется в «Ролях и правах», но в
+  // заведённых ролях его нет — и то, что вчера работало, перестало бы. Поэтому новое право
+  // кладётся туда, где было соответствующее прежнее (та же миграция есть на сервере,
+  // prisma/admin/migrations/8_prava_ot_a_do_ya — здесь она для магазина без интернета):
+  //   • выгрузка в Excel и печать списков были открыты всем — значит, всем ролям;
+  //   • «Сырьё» и «Склад сырья» открывались правом на товары, техкарта — правом их менять;
+  //   • объединение дублей требовало сразу правки и удаления;
+  //   • отчёт ОПУ открывался общим правом на отчёты;
+  //   • отмена действия в истории — правом её смотреть;
+  //   • фискальный принтер настраивался там же, где чек.
+  // Пин-код, «стереть данные», удаление смены, кадры и роли прежде были только у владельца —
+  // их никому не раздаём: владелец решит сам.
+  // json_valid — страховка от испорченной записи: такую строку не трогаем
+  `
+  UPDATE team_roles SET permissions = json_insert(permissions, '$[#]', 'export.data')
+   WHERE json_valid(permissions) AND instr(permissions, '"export.data"') = 0;
+  UPDATE team_roles SET permissions = json_insert(permissions, '$[#]', 'raw.view')
+   WHERE json_valid(permissions) AND instr(permissions, '"products.view"') > 0 AND instr(permissions, '"raw.view"') = 0;
+  UPDATE team_roles SET permissions = json_insert(permissions, '$[#]', 'raw.recipe')
+   WHERE json_valid(permissions) AND instr(permissions, '"products.edit"') > 0 AND instr(permissions, '"raw.recipe"') = 0;
+  UPDATE team_roles SET permissions = json_insert(permissions, '$[#]', 'products.merge')
+   WHERE json_valid(permissions) AND instr(permissions, '"products.edit"') > 0 AND instr(permissions, '"products.delete"') > 0
+     AND instr(permissions, '"products.merge"') = 0;
+  UPDATE team_roles SET permissions = json_insert(permissions, '$[#]', 'reports.opu')
+   WHERE json_valid(permissions) AND instr(permissions, '"reports.view"') > 0 AND instr(permissions, '"reports.opu"') = 0;
+  UPDATE team_roles SET permissions = json_insert(permissions, '$[#]', 'activity.delete')
+   WHERE json_valid(permissions) AND instr(permissions, '"activity.view"') > 0 AND instr(permissions, '"activity.delete"') = 0;
+  UPDATE team_roles SET permissions = json_insert(permissions, '$[#]', 'settings.fiskal')
+   WHERE json_valid(permissions) AND instr(permissions, '"settings.print"') > 0 AND instr(permissions, '"settings.fiskal"') = 0;
+  `,
 ]
 
 // ── Общая база программы ──

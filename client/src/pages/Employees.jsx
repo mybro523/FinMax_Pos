@@ -10,7 +10,7 @@ import { useDeepPeriod } from '../components/Period'
 import { monthName, useVydachi } from '../components/SalaryPicker'
 import { api } from '../db/api'
 import { onChanged, money, useCollection, useConnection } from '../db/store'
-import { useAuth, getUser } from '../db/auth'
+import { useAuth, getUser, useCan } from '../db/auth'
 import { useRouteOn, useModul } from '../lib/useModul'
 import { skachatXlsx } from '../lib/excel'
 import {
@@ -19,7 +19,8 @@ import {
 } from '../lib/otchety'
 import { fmtDate } from '../lib/time'
 import { useT } from '../lib/i18n'
-import { OWNER_ROLE_ID } from '../lib/permissions'
+import { OWNER_ROLE_ID, isOwner } from '../lib/permissions'
+import { offPerms } from '../lib/moduli'
 
 // ── Сотрудники ──
 // Каждому сотруднику назначается роль из раздела «Роли и права»: по ней видны
@@ -67,7 +68,30 @@ export default function Employees() {
   const toast = useToast()
   const dialog = useDialog()
   const me = useAuth()
+  const can = useCan()
   const t = useT()
+  // ── Кому что можно в этом разделе (1.8.48) ──
+  // Смотреть список — право «Сотрудники: просмотр»; заводить, менять и увольнять —
+  // «Сотрудники: завести, изменить, уволить»; оклады и начисленное — «Сотрудники: оклад…».
+  // Без права на оклады сервер их и не присылает (users.service), поэтому колонки, карточки
+  // зарплаты и поля в окне прячутся целиком — иначе человек видел бы нули и верил им
+  const mozhnoPravit = can('team.edit') && !me?.register
+  const vidnaZarplata = can('team.salary')
+  // ── Роль, которую назначить нельзя (1.8.48) ──
+  // Распоряжаются только своими правами: роль, в которой есть чужое право, сервер
+  // назначить не даст. Показываем это сразу в списке — иначе человек выбирает роль
+  // и получает отказ уже после. Право выключенного модуля не в счёт: его нет ни у кого
+  const offP = useMemo(() => offPerms(me), [me])
+  const mozhnoRol = useCallback(
+    (r) => {
+      if (!r || isOwner(me)) return true
+      if (r.id === OWNER_ROLE_ID) return false
+      return (r.permissions || []).every((k) => offP.has(k) || can(k))
+    },
+    [me, offP, can],
+  )
+  // Запись владельца меняет только владелец — кнопки остальным не показываем
+  const mozhnoTrogat = useCallback((u) => mozhnoPravit && (u.role !== 'founder' || u.id === me?.id || isOwner(me)), [mozhnoPravit, me])
   const [list, setList] = useState([])
   const [roles, setRoles] = useState([])
   const [loading, setLoading] = useState(true)
@@ -221,18 +245,24 @@ export default function Employees() {
   }
 
   // ── Выгрузка и печать: таблица с зарплатой за выбранный месяц ──
+  // Без права на оклады в листе остаются только логин, ФИО, роль и статус: деньги не
+  // должны уходить в Excel в обход прав (1.8.48)
   const exCols = [
     { header: t('Логин'), key: 'login', width: 16 },
     { header: t('ФИО'), key: 'fio', width: 26 },
     { header: t('Роль'), key: 'role', width: 16 },
-    { header: t('Оклад'), key: 'salary', width: 13, money: true },
-    { header: t('Бонус, %'), key: 'bonus', width: 10, num: true },
-    { header: t('Бонус за штуку'), key: 'bonusMade', width: 14, money: true },
-    { header: t('Оклад за производство'), key: 'salaryProd', width: 16, money: true },
-    { header: t('Бонус за дни'), key: 'days', width: 24 },
-    { header: t('Начислено'), key: 'nachisleno', width: 14, money: true },
-    { header: t('Выдано'), key: 'vydano', width: 14, money: true },
-    { header: t('Осталось'), key: 'ostalos', width: 14, money: true },
+    ...(vidnaZarplata
+      ? [
+          { header: t('Оклад'), key: 'salary', width: 13, money: true },
+          { header: t('Бонус, %'), key: 'bonus', width: 10, num: true },
+          { header: t('Бонус за штуку'), key: 'bonusMade', width: 14, money: true },
+          { header: t('Оклад за производство'), key: 'salaryProd', width: 16, money: true },
+          { header: t('Бонус за дни'), key: 'days', width: 24 },
+          { header: t('Начислено'), key: 'nachisleno', width: 14, money: true },
+          { header: t('Выдано'), key: 'vydano', width: 14, money: true },
+          { header: t('Осталось'), key: 'ostalos', width: 14, money: true },
+        ]
+      : []),
     { header: t('Статус'), key: 'status', width: 14 },
   ]
   const exRows = list.map((u) => {
@@ -247,8 +277,12 @@ export default function Employees() {
     }
   })
   const sumOf = (k) => Math.round(exRows.reduce((a, r) => a + (r[k] || 0), 0) * 100) / 100
-  const exItogi = { login: t('Итого'), nachisleno: sumOf('nachisleno'), vydano: sumOf('vydano'), ostalos: sumOf('ostalos') }
-  const exPodzag = `${t('Зарплата за')} ${monthName(month, t)} · ${t('Сотрудников')}: ${list.length}`
+  const exItogi = vidnaZarplata
+    ? { login: t('Итого'), nachisleno: sumOf('nachisleno'), vydano: sumOf('vydano'), ostalos: sumOf('ostalos') }
+    : null
+  const exPodzag = vidnaZarplata
+    ? `${t('Зарплата за')} ${monthName(month, t)} · ${t('Сотрудников')}: ${list.length}`
+    : `${t('Сотрудников')}: ${list.length}`
   const exportExcel = () =>
     skachatXlsx({ fayl: t('Сотрудники'), zagolovok: `${getUser()?.pharmacy?.name || ''} — ${t('Сотрудники')}`, podzag: exPodzag, cols: exCols, rows: exRows, itogi: exItogi })
 
@@ -259,7 +293,7 @@ export default function Employees() {
       actions={
         <>
           <ExportPechat onExcel={exportExcel} />
-          {!me?.register && (
+          {mozhnoPravit && (
             <button className="btn" data-tour="emp.add" onClick={() => setAdding(true)}>
               <span className="ic"><LuUserPlus size={16} /></span> {t('Добавить сотрудника')}
             </button>
@@ -269,6 +303,9 @@ export default function Employees() {
     >
       <PrintSheet zagolovok={t('Сотрудники')} podzag={exPodzag} cols={exCols} rows={exRows} itogi={exItogi} />
       {me?.register && <div className="note info" style={{ marginBottom: 12 }}>{t('Сотрудников, их пароли и роли заводят и меняют на главном компьютере магазина.')}</div>}
+      {!me?.register && !mozhnoPravit && (
+        <div className="note info" style={{ marginBottom: 12 }} data-testid="emp-tolko-smotret">{t('Вам открыт только просмотр: заводить и менять сотрудников может тот, кому дано это право.')}</div>
+      )}
       {loadErr && (
         <div className="note err" role="alert" style={{ marginBottom: 12, display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
           <span style={{ flex: '1 1 200px' }}>
@@ -285,7 +322,7 @@ export default function Employees() {
             <thead>
               <tr>
                 <th>{t('Логин')}</th><th>{t('ФИО')}</th><th>{t('Роль')}</th>
-                <th className="num">{t('Оклад')}</th><th className="num">{t('Бонус')}</th>
+                {vidnaZarplata && <><th className="num">{t('Оклад')}</th><th className="num">{t('Бонус')}</th></>}
                 <th>{t('Добавлен')}</th><th>{t('Статус')}</th><th></th>
               </tr>
             </thead>
@@ -296,7 +333,7 @@ export default function Employees() {
                   <td data-label={t('ФИО')}>{u.fullName || <span className="tag-cat">—</span>}</td>
                   <td data-label={t('Роль')}>
                     {/* Свою роль владелец не меняет — иначе остался бы без прав посреди работы */}
-                    {u.id === me?.id ? (
+                    {u.id === me?.id || !mozhnoPravit ? (
                       <span>{roleName(u)}</span>
                     ) : (
                       <select
@@ -306,17 +343,24 @@ export default function Employees() {
                         onChange={(e) => changeRole(u, e.target.value)}
                         aria-label={`${t('Роль')}: ${u.name}`}
                       >
-                        {roles.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
+                        {roles.map((r) => {
+                          const nelzya = r.id !== u.roleId && !mozhnoRol(r)
+                          return <option key={r.id} value={r.id} disabled={nelzya}>{r.name}{nelzya ? ` — ${t('нет ваших прав')}` : ''}</option>
+                        })}
                       </select>
                     )}
                   </td>
-                  <OkladCell u={u} t={t} tour="emp.salary" />
-                  <BonusCell u={u} t={t} />
+                  {vidnaZarplata && <><OkladCell u={u} t={t} tour="emp.salary" /><BonusCell u={u} t={t} /></>}
                   <td className="tag-cat" data-label={t('Добавлен')}>{u.createdAt ? fmtDate(u.createdAt) : '—'}</td>
                   <td className="cell-state" data-label={t('Статус')}>{u.active ? <span className="badge ok">{t('активен')}</span> : <span className="badge debt">{t('заблокирован')}</span>}</td>
                   <td className="num cell-actions" style={{ whiteSpace: 'nowrap' }}>
-                    {!me?.register && <>
-                    <button className="btn ghost sm" data-tour="emp.edit" onClick={() => setEditing(u)} title={t('ФИО, оклад и бонус')}><LuPencil size={14} /> {t('Изменить')}</button>{' '}
+                    {/* Запись владельца меняет только владелец: кнопки, которые всё равно
+                        откажут, никому не показываем (1.8.48) */}
+                    {mozhnoPravit && !mozhnoTrogat(u) && (
+                      <span className="tag-cat" data-testid="emp-tolko-vladelec">{t('Меняет только владелец')}</span>
+                    )}
+                    {mozhnoTrogat(u) && <>
+                    <button className="btn ghost sm" data-tour="emp.edit" onClick={() => setEditing(u)} title={vidnaZarplata ? t('ФИО, оклад и бонус') : t('ФИО сотрудника')}><LuPencil size={14} /> {t('Изменить')}</button>{' '}
                     <button className="btn ghost sm" data-tour="emp.password" onClick={() => resetPw(u)}><LuKeyRound size={14} /> {t('Пароль')}</button>{' '}
                     {u.id !== me?.id && (
                       <>
@@ -330,7 +374,7 @@ export default function Employees() {
                   </td>
                 </tr>
               ))}
-              {!loading && !loadErr && list.length === 0 && <tr><td colSpan="8" className="empty">{t('Нет сотрудников')}</td></tr>}
+              {!loading && !loadErr && list.length === 0 && <tr><td colSpan={vidnaZarplata ? 8 : 6} className="empty">{t('Нет сотрудников')}</td></tr>}
             </tbody>
           </table>
         </div>
@@ -339,7 +383,8 @@ export default function Employees() {
 
       {/* ── Зарплата за месяц ── Отдельной таблицей: в общем списке колонки не
           поместились бы рядом с кнопками. Сотрудники без оклада, бонуса и выдач
-          здесь не нужны */}
+          здесь не нужны. Без права на оклады (1.8.48) таблицы нет вовсе */}
+      {vidnaZarplata && (
       <div className="panel mt" data-tour="emp.zarplata" style={{ padding: 0 }}>
         <h2 style={{ padding: '16px 16px 0' }}>
           <span className="h2-title"><span className="ic"><LuHandCoins size={17} /></span>{t('Зарплата за месяц')}</span>
@@ -393,14 +438,16 @@ export default function Employees() {
           </table>
         </div>
       </div>
+      )}
       <div className="note info" style={{ marginTop: 16, maxWidth: 680, display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
         <span>{t('Что видит и что может каждый сотрудник, решает его роль.')}</span>
-        {/* emp-roles-link: на телефоне ссылка — под палец (m-lyudi.css) */}
-        <Link to="/roles" className="linklike emp-roles-link"><LuShieldCheck size={14} /> {t('Роли и права')}</Link>
+        {/* emp-roles-link: на телефоне ссылка — под палец (m-lyudi.css). Нет права смотреть
+            роли — нет и ссылки: она вела бы на закрытый раздел */}
+        {can('roles.view') && <Link to="/roles" className="linklike emp-roles-link"><LuShieldCheck size={14} /> {t('Роли и права')}</Link>}
       </div>
 
-      {adding && <AddEmployee roles={roles} onDone={added} onClose={() => setAdding(false)} />}
-      {editing && <EditEmployee user={editing} onDone={saved} onClose={() => setEditing(null)} />}
+      {adding && <AddEmployee roles={roles} zarplata={vidnaZarplata} mozhnoRol={mozhnoRol} onDone={added} onClose={() => setAdding(false)} />}
+      {editing && <EditEmployee user={editing} zarplata={vidnaZarplata} onDone={saved} onClose={() => setEditing(null)} />}
     </Layout>
   )
 }
@@ -508,14 +555,18 @@ const payProblem = (salary, bonus, made, prod, t) => {
 // Логин, пароль и роль сразу: без роли сотрудник получил бы права кассира по
 // умолчанию, и владелец узнал бы об этом только когда тот не смог открыть раздел.
 // ФИО, оклад и бонус — для зарплаты; их можно вписать и позже
-function AddEmployee({ roles, onDone, onClose }) {
+function AddEmployee({ roles, zarplata, mozhnoRol, onDone, onClose }) {
   const t = useT()
   const toast = useToast()
   const cashier = roles.find((r) => r.system === 'cashier')
   const [name, setName] = useState('')
   const [fullName, setFullName] = useState('')
   const [password, setPassword] = useState('')
-  const [roleId, setRoleId] = useState(cashier?.id || roles.find((r) => r.id !== OWNER_ROLE_ID)?.id || '')
+  // Роль по умолчанию — та, которую этот человек вправе назначить (1.8.48)
+  const mozhno = (r) => (mozhnoRol ? mozhnoRol(r) : r.id !== OWNER_ROLE_ID)
+  const [roleId, setRoleId] = useState(
+    (cashier && mozhno(cashier) ? cashier.id : null) || roles.find((r) => r.id !== OWNER_ROLE_ID && mozhno(r))?.id || cashier?.id || '',
+  )
   const [salary, setSalary] = useState('')
   const [bonus, setBonus] = useState('')
   // Бонус за изготовленную штуку, сомони (1.8.42)
@@ -528,7 +579,7 @@ function AddEmployee({ roles, onDone, onClose }) {
   async function submit() {
     if (!name.trim()) return toast(t('Введите логин'), 'err')
     if (password.length < 6) return toast(t('Пароль — не короче 6 символов'), 'err')
-    const bad = payProblem(salary, bonus, made, prod, t)
+    const bad = zarplata ? payProblem(salary, bonus, made, prod, t) : ''
     if (bad) return toast(bad, 'err')
     setSaving(true)
     try {
@@ -537,11 +588,17 @@ function AddEmployee({ roles, onDone, onClose }) {
         password,
         roleId,
         fullName: fullName.trim(),
-        salary: Number(salary) || 0,
-        bonusPercent: Number(bonus) || 0,
-        bonusMade: Number(made) || 0,
-        salaryProd: Number(prod) || 0,
-        salaryDay: Number(day) || 1,
+        // Нет права на оклады (1.8.48) — полей в окне нет, и в запросе их тоже нет:
+        // сервер такой запрос отклонил бы целиком
+        ...(zarplata
+          ? {
+              salary: Number(salary) || 0,
+              bonusPercent: Number(bonus) || 0,
+              bonusMade: Number(made) || 0,
+              salaryProd: Number(prod) || 0,
+              salaryDay: Number(day) || 1,
+            }
+          : {}),
       })
       onDone(u)
     } catch (e) {
@@ -568,10 +625,17 @@ function AddEmployee({ roles, onDone, onClose }) {
       <div className="field">
         <label htmlFor="emp-role">{t('Роль')}</label>
         <select id="emp-role" value={roleId} onChange={(e) => setRoleId(e.target.value)}>
-          {roles.map((r) => <option key={r.id} value={r.id}>{r.name}{r.description ? ` — ${r.description}` : ''}</option>)}
+          {roles.map((r) => {
+            const nelzya = !mozhno(r)
+            return (
+              <option key={r.id} value={r.id} disabled={nelzya}>
+                {r.name}{nelzya ? ` — ${t('нет ваших прав')}` : r.description ? ` — ${r.description}` : ''}
+              </option>
+            )
+          })}
         </select>
       </div>
-      <PayFields salary={salary} setSalary={setSalary} bonus={bonus} setBonus={setBonus} made={made} setMade={setMade} prod={prod} setProd={setProd} day={day} setDay={setDay} idPrefix="emp" />
+      {zarplata && <PayFields salary={salary} setSalary={setSalary} bonus={bonus} setBonus={setBonus} made={made} setMade={setMade} prod={prod} setProd={setProd} day={day} setDay={setDay} idPrefix="emp" />}
       <div className="modal-actions">
         <button className="btn ghost" onClick={onClose} disabled={saving}>{t('Отмена')}</button>
         <button className="btn" onClick={submit} disabled={saving}>{saving ? t('Сохранение…') : t('Добавить')}</button>
@@ -581,7 +645,7 @@ function AddEmployee({ roles, onDone, onClose }) {
 }
 
 // ── ФИО, оклад и бонус уже заведённого сотрудника ──
-function EditEmployee({ user, onDone, onClose }) {
+function EditEmployee({ user, zarplata, onDone, onClose }) {
   const t = useT()
   const toast = useToast()
   const [fullName, setFullName] = useState(user.fullName || '')
@@ -593,17 +657,21 @@ function EditEmployee({ user, onDone, onClose }) {
   const [saving, setSaving] = useState(false)
 
   async function submit() {
-    const bad = payProblem(salary, bonus, made, prod, t)
+    const bad = zarplata ? payProblem(salary, bonus, made, prod, t) : ''
     if (bad) return toast(bad, 'err')
     setSaving(true)
     try {
       const u = await api.patch(`/users/${user.id}`, {
         fullName: fullName.trim(),
-        salary: Number(salary) || 0,
-        bonusPercent: Number(bonus) || 0,
-        bonusMade: Number(made) || 0,
-        salaryProd: Number(prod) || 0,
-        salaryDay: Number(day) || 1,
+        ...(zarplata
+          ? {
+              salary: Number(salary) || 0,
+              bonusPercent: Number(bonus) || 0,
+              bonusMade: Number(made) || 0,
+              salaryProd: Number(prod) || 0,
+              salaryDay: Number(day) || 1,
+            }
+          : {}),
       })
       onDone(u)
     } catch (e) {
@@ -619,7 +687,7 @@ function EditEmployee({ user, onDone, onClose }) {
         <label htmlFor="emp-edit-fio">{t('ФИО сотрудника')}</label>
         <input id="emp-edit-fio" value={fullName} maxLength={120} autoFocus onChange={(e) => setFullName(e.target.value)} placeholder={t('напр. Каримов Фарход Аминович')} />
       </div>
-      <PayFields salary={salary} setSalary={setSalary} bonus={bonus} setBonus={setBonus} made={made} setMade={setMade} prod={prod} setProd={setProd} day={day} setDay={setDay} idPrefix="emp-edit" />
+      {zarplata && <PayFields salary={salary} setSalary={setSalary} bonus={bonus} setBonus={setBonus} made={made} setMade={setMade} prod={prod} setProd={setProd} day={day} setDay={setDay} idPrefix="emp-edit" />}
       <div className="modal-actions">
         <button className="btn ghost" onClick={onClose} disabled={saving}>{t('Отмена')}</button>
         <button className="btn" onClick={submit} disabled={saving}>{saving ? t('Сохранение…') : t('Сохранить')}</button>

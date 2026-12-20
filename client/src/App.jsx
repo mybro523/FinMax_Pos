@@ -131,9 +131,9 @@ const homeFor = (user) => (user?.role === 'superadmin' ? '/admin' : kassaFirst(u
 // сам уводит в кассу). Проверка здесь — для удобства, а не для защиты: сервер отклонит
 // запрос и без неё
 // Раздел выключенного модуля магазина (lib/moduli.js) не открывается и по прямому адресу
-function Allowed({ user, perm, owner, children }) {
+function Allowed({ user, perm, also, children }) {
   const { pathname } = useLocation()
-  const ok = routeOn(user, pathname) && (owner ? user?.role === 'founder' : !perm || can(user, perm))
+  const ok = routeOn(user, pathname) && (!perm || can(user, perm)) && (!also || can(user, also))
   return ok ? children : <Navigate to="/" replace />
 }
 
@@ -201,7 +201,8 @@ function AuthedApp({ user }) {
   }
 
   const guarded = (perm, el) => <Allowed user={user} perm={perm}>{el}</Allowed>
-  const ownerOnly = (el) => <Allowed user={user} owner>{el}</Allowed>
+  // Раздел, для которого нужны сразу два права («Склад сырья» — и склад, и сырьё)
+  const guarded2 = (perm, also, el) => <Allowed user={user} perm={perm} also={also}>{el}</Allowed>
 
   return (
     <ErrorBoundary>
@@ -221,7 +222,7 @@ function AuthedApp({ user }) {
           <Route path="/products" element={guarded('products.view', <Products />)} />
           {/* Сырьё (1.8.30) — тот же экран, отбор «не для продажи». Модуль «Сырьё и состав»
               выключен — guarded уводит с адреса на главный экран (lib/moduli.js) */}
-          <Route path="/syrio" element={guarded('products.view', <Products raw />)} />
+          <Route path="/syrio" element={guarded('raw.view', <Products raw />)} />
           <Route path="/arrivals" element={guarded('arrivals.view', <Arrivals />)} />
           <Route path="/expiry" element={guarded('expiry.view', <Expiry />)} />
           <Route path="/deferred" element={guarded('deferred.view', <Deferred />)} />
@@ -232,7 +233,7 @@ function AuthedApp({ user }) {
           <Route path="/sklad" element={guarded('sklad.view', <Sklad />)} />
           {/* Склад сырья (1.8.43) — тот же экран, отбор «не для продажи»: на складе
               товаров сырья больше нет, запас сырья живёт отдельным разделом */}
-          <Route path="/sklad-syrio" element={guarded('sklad.view', <Sklad raw />)} />
+          <Route path="/sklad-syrio" element={guarded2('sklad.view', 'raw.view', <Sklad raw />)} />
           <Route path="/shift" element={guarded('shift.view', <Shift />)} />
           <Route path="/debts" element={guarded('debts.view', <Debts />)} />
           <Route path="/discounts" element={guarded('discounts.view', <Discounts />)} />
@@ -241,15 +242,15 @@ function AuthedApp({ user }) {
           <Route path="/suppliers" element={guarded('suppliers.view', <Suppliers />)} />
           {/* Прежний адрес «Долги поставщикам» — теперь это вкладка в «Поставщиках» */}
           <Route path="/supplier-debts" element={<Navigate to="/suppliers?tab=debts" replace />} />
-          <Route path="/reports" element={guarded('reports.view', <Reports />)} />
+          <Route path="/reports" element={guarded('reports.opu', <Reports />)} />
           <Route path="/sales-report" element={guarded('reports.view', <SalesReport />)} />
           <Route path="/supplier-report" element={guarded('suppliers.view', <SupplierReport />)} />
           <Route path="/settings" element={<Settings />} />
           <Route path="/obuchenie" element={guarded(null, <Obuchenie />)} />
           {/* О компании FinMax — кнопка в шапке главного меню, открыта всем */}
           <Route path="/about" element={<About />} />
-          <Route path="/employees" element={ownerOnly(<Employees />)} />
-          <Route path="/roles" element={ownerOnly(<Roles />)} />
+          <Route path="/employees" element={guarded('team.view', <Employees />)} />
+          <Route path="/roles" element={guarded('roles.view', <Roles />)} />
           <Route path="*" element={<Navigate to={homeFor(user)} replace />} />
         </Routes>
       </Suspense>

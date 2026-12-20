@@ -15,6 +15,10 @@ import { CreateProductDto, MergeProductDto, UpdateProductDto } from './dto'
 // могут то, чего в базе ещё нет. Отнять создание — значит остановить приёмку на
 // первом же новом наименовании. На кассе карточку кассир всё равно не заводит:
 // незнакомый штрихкод уходит в «Отложенные», и товар оформляет владелец.
+//
+// Техкарта (состав товара) с 1.8.48 — своё право «Сырьё: техкарта»: менять карточку
+// и менять то, из чего товар сделан, — разные решения. Объединение дублей — тоже
+// своё право «Товары: объединить одинаковые»
 @Controller('products')
 export class ProductsController {
   constructor(private readonly products: ProductsService) {}
@@ -43,7 +47,8 @@ export class ProductsController {
 
   @Post()
   @Perm('products.create')
-  create(@Body() dto: CreateProductDto) {
+  create(@Body() dto: CreateProductDto, @CurrentUser() u: any) {
+    this.mozhnoTehkartu(dto, u)
     return this.products.create(dto)
   }
 
@@ -58,7 +63,15 @@ export class ProductsController {
   @Patch(':id')
   @Perm('products.edit')
   update(@Param('id') id: string, @Body() dto: UpdateProductDto, @CurrentUser() u: any) {
+    this.mozhnoTehkartu(dto, u)
     return this.products.update(id, dto, u?.tenantUserId)
+  }
+
+  // Состав и то, когда списывается сырьё, меняет только тот, у кого есть право на техкарту.
+  // Остальные поля карточки он при этом правит как и раньше — отказ только на техкарту
+  private mozhnoTehkartu(dto: { recipe?: unknown; recipeMode?: unknown }, u: any) {
+    const trogaet = dto?.recipe !== undefined || dto?.recipeMode !== undefined
+    if (trogaet && !hasPerm(u, 'raw.recipe')) throw new ForbiddenException('Нет права менять техкарту товара')
   }
 
   @Delete(':id')
@@ -68,11 +81,10 @@ export class ProductsController {
   }
 
   // Объединить дубль с основной карточкой: лишняя удаляется, её партии и документы
-  // переходят к основной. Это и правка, и удаление — нужны оба права
+  // переходят к основной. С 1.8.48 — своё право: до неё нужны были правка и удаление сразу
   @Post(':id/merge')
-  @Perm('products.edit')
-  merge(@Param('id') id: string, @Body() dto: MergeProductDto, @CurrentUser() u: any) {
-    if (!hasPerm(u, 'products.delete')) throw new ForbiddenException('Недостаточно прав')
+  @Perm('products.merge')
+  merge(@Param('id') id: string, @Body() dto: MergeProductDto) {
     return this.products.merge(id, dto.into)
   }
 }

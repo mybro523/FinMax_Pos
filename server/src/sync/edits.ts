@@ -62,7 +62,7 @@ type Tx = Prisma.TransactionClient
 export interface EditCtx {
   deviceId: string
   tenantUserId: string | null
-  actor?: { role: string; permissions: string[]; tenantUserId: string | null; accountId?: string }
+  actor?: { role: string; permissions: string[]; tenantUserId: string | null; accountId?: string; modulesOff?: string[] }
   // Магазин того, кто прислал (сотрудники и роли живут в панели, по магазину)
   pharmacyId?: string | null
   flagged: boolean

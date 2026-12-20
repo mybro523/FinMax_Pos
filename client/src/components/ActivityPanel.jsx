@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { LuHistory, LuTrash2, LuSearch, LuRotateCcw, LuMonitor } from 'react-icons/lu'
 import { api } from '../db/api'
 import { money } from '../db/store'
-import { useAuth } from '../db/auth'
+import { useCan } from '../db/auth'
 import { useT } from '../lib/i18n'
 import { useToast, useDialog } from './ui'
 
@@ -86,7 +86,7 @@ export default function ActivityPanel() {
   const t = useT()
   const toast = useToast()
   const dialog = useDialog()
-  const u = useAuth()
+  const can = useCan()
   const [rows, setRows] = useState([])
   const [more, setMore] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -201,8 +201,9 @@ export default function ActivityPanel() {
     }
   }
 
-  // Удаляет только владелец (1.8.34): одно нажатие может убрать смену со всеми чеками
-  const vladelec = u?.role === 'founder'
+  // Отменяет действие тот, кому дано право (1.8.48; до неё — только владелец): одно
+  // нажатие может убрать смену со всеми чеками, и права смотреть историю для этого мало
+  const vladelec = can('activity.delete')
   const pusto = !busy && rows.length === 0
   const nazvanie = useMemo(() => Object.fromEntries(RAZDELY.map(([k, v]) => [k, v])), [])
 
@@ -211,7 +212,7 @@ export default function ActivityPanel() {
       <h2><span className="h2-title"><span className="ic"><LuHistory size={17} /></span>{t('История активности')}</span></h2>
       <p style={{ fontSize: 14, color: 'var(--muted)', lineHeight: 1.7, marginBottom: 12 }}>
         {t('Всё, что делали в магазине и на кассах: продажи, приходы, расходы, деньги в кассе, смены и правки справочников. Любую запись можно удалить — суммы везде пересчитаются, а следов не останется.')}
-        {!vladelec && <div className="tag-cat" style={{ marginTop: 6 }}>{t('Удалять записи может только владелец.')}</div>}
+        {!vladelec && <div className="tag-cat" style={{ marginTop: 6 }}>{t('Отменять действия может тот, кому дано это право.')}</div>}
       </p>
 
       <div className="row">

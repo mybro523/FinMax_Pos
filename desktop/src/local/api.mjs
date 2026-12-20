@@ -104,11 +104,6 @@ export function pendingInPeriod(db, kind, { from, to }) {
   return rows.map((r) => (r.sync === 'deleted' ? { ...JSON.parse(r.body), __deleted: true } : JSON.parse(r.body)))
 }
 
-// Только владелец — как @Roles('founder') у сервера: тот же отказ «Недостаточно прав»
-const owner = (handler) => (ctx) => {
-  if (ctx.user?.role !== 'founder') throw forbidden('Недостаточно прав')
-  return handler(ctx)
-}
 // Право на действие — то же, что на сайте и на сервере. Любое из перечисленных
 const perm = (keys, handler) => (ctx) => {
   if (!hasPerm(ctx.user, ...keys)) throw forbidden('Недостаточно прав')
@@ -174,13 +169,14 @@ const ROUTES = [
   // История активности (1.8.26): журнал всего, что делали на этой кассе. Право то же, что
   // открывает раздел в настройках, — по умолчанию оно только у владельца
   ['GET', /^\/activity$/, perm(['activity.view'], (ctx) => listActivity(ctx.db, ctx.query))],
-  // Удалить любую запись истории (1.8.34) — только владелец, как на сервере. Номер здесь —
-  // строки журнала этой кассы: у сервера свои номера, и пересылать их нельзя (ops/activityundo)
-  ['DELETE', /^\/activity\/([^/]+)$/, owner((ctx) => undoActivity(ctx, ctx.params[0], matchLocal))],
+  // Отменить любую запись истории (1.8.34) — по праву «Настройки: отменять действия в
+  // истории» (1.8.48; до неё — только владелец), как на сервере. Номер здесь — строки журнала
+  // этой кассы: у сервера свои номера, и пересылать их нельзя (ops/activityundo)
+  ['DELETE', /^\/activity\/([^/]+)$/, perm(['activity.delete'], (ctx) => undoActivity(ctx, ctx.params[0], matchLocal))],
   // Удаление чека и возврата из истории активности (1.8.26). У магазина без интернета правда
   // здесь — откатываем сами; у магазина с сервером это делает он (там тот же откат по партиям)
-  ['DELETE', /^\/sales\/([^/]+)$/, perm(['activity.view'], (ctx) => (ctx.standalone ? deleteSale(ctx, ctx.params[0]) : { __remote: true }))],
-  ['DELETE', /^\/returns\/([^/]+)$/, perm(['activity.view'], (ctx) => (ctx.standalone ? deleteReturn(ctx, ctx.params[0]) : { __remote: true }))],
+  ['DELETE', /^\/sales\/([^/]+)$/, perm(['activity.delete'], (ctx) => (ctx.standalone ? deleteSale(ctx, ctx.params[0]) : { __remote: true }))],
+  ['DELETE', /^\/returns\/([^/]+)$/, perm(['activity.delete'], (ctx) => (ctx.standalone ? deleteReturn(ctx, ctx.params[0]) : { __remote: true }))],
   ['DELETE', /^\/production\/([^/]+)$/, modul(['proizvodstvo'], perm(['production.delete'], (ctx) => deleteProduction(ctx, ctx.params[0])))],
   ['GET', /^\/expenses$/, modul(['expenses', 'salesReport', 'opu'], perm(['expenses.view', 'reports.view'], journal('expense')))],
   ['GET', /^\/expenses\/cash-sources$/, perm(['expenses.create'], (ctx) => cashSources(ctx.db, ctx.deviceId))],
@@ -262,15 +258,16 @@ const ROUTES = [
   // ── Инвентаризация без связи (версия 1.4.15) ──
   // Права — как у сервера (inventory.controller): смотреть, пересчитывать, применять.
   // Лист, которого на кассе нет (давний, применённый раньше срока журналов), — у сервера
-  // ── Сотрудники и роли (версия 1.4.16) — только владелец, как на сайте (@Roles('founder')) ──
-  ['GET', /^\/users$/, owner((ctx) => usersList(ctx.db))],
-  ['POST', /^\/users$/, owner((ctx) => createUser(ctx, ctx.body))],
-  ['PATCH', /^\/users\/([^/]+)$/, owner((ctx) => updateUser(ctx, ctx.params[0], ctx.body))],
-  ['DELETE', /^\/users\/([^/]+)$/, owner((ctx) => deleteUser(ctx, ctx.params[0]))],
-  ['GET', /^\/roles$/, owner((ctx) => rolesList(ctx.db))],
-  ['POST', /^\/roles$/, owner((ctx) => createRole(ctx, ctx.body))],
-  ['PATCH', /^\/roles\/([^/]+)$/, owner((ctx) => updateRole(ctx, ctx.params[0], ctx.body))],
-  ['DELETE', /^\/roles\/([^/]+)$/, owner((ctx) => deleteRole(ctx, ctx.params[0]))],
+  // ── Сотрудники и роли (версия 1.4.16) — права, как на сайте (с 1.8.48; до неё — только
+  // владелец). Кого и кому можно, решают сами ops/team.mjs — теми же словами, что сервер ──
+  ['GET', /^\/users$/, perm(['team.view'], (ctx) => usersList(ctx.db, ctx.user))],
+  ['POST', /^\/users$/, perm(['team.edit'], (ctx) => createUser(ctx, ctx.body))],
+  ['PATCH', /^\/users\/([^/]+)$/, perm(['team.edit'], (ctx) => updateUser(ctx, ctx.params[0], ctx.body))],
+  ['DELETE', /^\/users\/([^/]+)$/, perm(['team.edit'], (ctx) => deleteUser(ctx, ctx.params[0]))],
+  ['GET', /^\/roles$/, perm(['roles.view'], (ctx) => rolesList(ctx.db))],
+  ['POST', /^\/roles$/, perm(['roles.edit'], (ctx) => createRole(ctx, ctx.body))],
+  ['PATCH', /^\/roles\/([^/]+)$/, perm(['roles.edit'], (ctx) => updateRole(ctx, ctx.params[0], ctx.body))],
+  ['DELETE', /^\/roles\/([^/]+)$/, perm(['roles.edit'], (ctx) => deleteRole(ctx, ctx.params[0]))],
   // Кому выдают зарплату — те же права, что у сервера (expenses.controller, staff)
   ['GET', /^\/expenses\/staff$/, perm(['expenses.create', 'expenses.edit'], (ctx) => staffList(ctx.db))],
   ['GET', /^\/inventory$/, perm(['inventory.view'], (ctx) => inventoriesList(ctx.db))],

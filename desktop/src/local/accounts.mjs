@@ -225,6 +225,7 @@ export function subscriptionMessage(v) {
 export const CASHIER_DEFAULT = [
   'pos.sell', 'pos.discount', 'pos.debt', 'pos.defer', 'customers.create',
   'returns.view', 'returns.create', 'shift.view', 'shift.open', 'shift.cash',
+  'export.data',
 ]
 function rolePermissions(acc) {
   const raw = acc.permissions

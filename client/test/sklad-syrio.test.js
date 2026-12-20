@@ -31,7 +31,8 @@ test('адрес склада сырья закрыт и без «Склада»
 
 test('склад сырья — тот же экран склада, открыт по праву «Склад: просмотр»', () => {
   const app = read('src/App.jsx')
-  assert.match(app, /path="\/sklad-syrio" element=\{guarded\('sklad\.view', <Sklad raw \/>\)\}/)
+  // 1.8.48: нужны оба права — «Склад: просмотр» и «Сырьё: разделы…»
+  assert.match(app, /path="\/sklad-syrio" element=\{guarded2\('sklad\.view', 'raw\.view', <Sklad raw \/>\)\}/)
   const nav = read('src/components/Layout.jsx')
   assert.match(nav, /to: '\/sklad-syrio'[^\n]*perm: 'sklad\.view'/)
 })

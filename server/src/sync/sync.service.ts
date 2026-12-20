@@ -2184,8 +2184,9 @@ function pullScope(user: any): PullScope {
   const expenses = hasPerm(user, 'expenses.view', 'reports.view')
   // Доходы читает и отчёт ОПУ: чистый доход считается вместе с ними
   const incomes = hasPerm(user, 'incomes.view', 'reports.view')
-  // Сотрудники с окладами — тем, кто выдаёт зарплату: те же права, что у GET /expenses/staff
-  const staff = hasPerm(user, 'expenses.create', 'expenses.edit')
+  // Сотрудники с окладами — тем, кто выдаёт зарплату, и тем, кому открыты оклады в карточке
+  // сотрудника (1.8.48): те же права, что у GET /expenses/staff и GET /users
+  const staff = hasPerm(user, 'expenses.create', 'expenses.edit', 'team.salary')
   return { wide: suppliers || writeoffs || expenses || incomes || staff, suppliers, writeoffs, expenses, incomes, staff }
 }
 // Разделы со своей отметкой у кассы: журнал списаний (wcursor) и сотрудники с окладами

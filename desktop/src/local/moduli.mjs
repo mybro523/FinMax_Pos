@@ -38,7 +38,7 @@ export const MODULES = [
   { key: 'supplierReport', label: 'Отчёт поставщиков', routes: ['/supplier-report'], perms: [] },
   { key: 'incomes', label: 'Доходы', routes: ['/incomes'], perms: ['incomes.view', 'incomes.create', 'incomes.edit', 'settings.incomeCategories'] },
   { key: 'expenses', label: 'Расходы', routes: ['/expenses'], perms: ['expenses.view', 'expenses.create', 'expenses.edit', 'settings.expenseCategories'] },
-  { key: 'opu', label: 'Отчёт ОПУ', routes: ['/reports'], perms: ['reports.view', 'reports.export'] },
+  { key: 'opu', label: 'Отчёт ОПУ', routes: ['/reports'], perms: ['reports.view', 'reports.export', 'reports.opu'] },
   { key: 'obuchenie', label: 'Обучение', routes: ['/obuchenie'], perms: [] },
   // Сырьё и состав (1.8.11, свой раздел с 1.8.30): раздел меню «Сырьё» (/syrio) плюс
   // встроенные элементы — редактор состава, галочка «Сырьё — не для продажи» в карточке
@@ -46,17 +46,17 @@ export const MODULES = [
   // (moduleOn), а продажа составных товаров остаётся data-driven и от модуля не зависит.
   // «Склад сырья» (1.8.43) принадлежит сразу двум модулям: пропадёт и без «Склада»,
   // и без «Сырья» — раздел без любого из них бессмыслен
-  { key: 'raw', label: 'Сырьё и состав', routes: ['/syrio', '/sklad-syrio'], perms: [] },
+  { key: 'raw', label: 'Сырьё и состав', routes: ['/syrio', '/sklad-syrio'], perms: ['raw.view', 'raw.recipe'] },
   // Отложенные товары (1.8.20): не раздел меню, а встроенные элементы — вкладка «Отложенные
   // товары» на странице «Отложенные штрихкоды» и значок/F7 «отложить» в кассе. routes/perms
   // пусты: модуль только прячет эти элементы на фронте (moduleOn). Сам список отложенных
   // хранится на устройстве (localStorage), от модуля не зависит.
   { key: 'otlozhTovary', label: 'Отложенные товары', routes: [], perms: [] },
   // Фискальный принтер Fiscat (1.8.21): не раздел меню, а фискализация продаж и смены на
-  // фискальном устройстве в сети магазина. routes/perms пусты: модуль только включает
+  // фискальном устройстве в сети магазина. routes пусты: модуль только включает
   // фискализацию и показывает её настройки на фронте (moduleOn(user,'fiskal')). Работает
   // лишь в программе на кассе (устройство — локальное, по http); на сайте настроек нет.
-  { key: 'fiskal', label: 'Фискальный принтер', routes: [], perms: [] },
+  { key: 'fiskal', label: 'Фискальный принтер', routes: [], perms: ['settings.fiskal'] },
   // Цены в долларах (1.8.28, расширен в 1.8.37): валюта у строки прихода, долларовая цена в
   // карточке товара, продажа такого товара на кассе по курсу чека и долларовые итоги в смене
   // и отчётах. Не раздел меню: routes/perms пусты, модуль только показывает эти поля и

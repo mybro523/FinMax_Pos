@@ -27,7 +27,7 @@ export class ReturnsController {
   // Ошибочный возврат убирают из истории активности: товар снимается с полки обратно,
   // долг покупателя возвращается, смена пересчитывается сама
   @Delete(':id')
-  @Perm('activity.view')
+  @Perm('activity.delete')
   remove(@Param('id') id: string) {
     return this.returns.remove(id)
   }

@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common'
+import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common'
 import { Prisma } from '@prisma/admin-client'
 import { PrismaService } from '../prisma/prisma.service'
 import { AdminDbService } from '../admin/admin-db.service'
@@ -8,6 +8,8 @@ import { EventsGateway } from '../events/events.gateway'
 import { AccountCache } from '../admin/account-cache.service'
 import { CreateUserDto, UpdateUserDto } from './dto'
 import { RolesService } from '../roles/roles.service'
+import { Actor, hasPerm, isOwner } from '../auth/permissions'
+import { offPerms } from '../common/moduli'
 import { forgetStamps, same, stamp } from '../common/stamps'
 import { teamMemoForget } from '../sync/team'
 
@@ -74,6 +76,13 @@ function profileData(dto: { fullName?: string; salary?: number; bonusPercent?: n
 
 const isTaken = (e: unknown) => e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2002'
 
+// ── Кадры в руках не владельца (1.8.48) ──
+// Право «Сотрудники: завести, изменить, уволить» даёт работать с людьми, но не даёт
+// обойти владельца. Поэтому здесь три запрета, и снять их из интерфейса нельзя.
+// Поля оклада — отдельное право: кто его не имеет, тот окладов не видит и не правит
+const ZARPLATA = ['salary', 'bonusPercent', 'bonusMade', 'salaryProd', 'salaryDay'] as const
+const zarplataVZaprose = (dto: Record<string, unknown>) => ZARPLATA.some((k) => dto?.[k] !== undefined)
+
 @Injectable()
 export class UsersService {
   private readonly log = new Logger('Users')
@@ -86,7 +95,7 @@ export class UsersService {
     private roles: RolesService,
   ) {}
 
-  async findAll(pharmacyId: string) {
+  async findAll(pharmacyId: string, actor?: Actor) {
     // Кассиры прежней версии получают системную роль здесь — до того, как владелец
     // увидит список и захочет что-то поправить
     await this.roles.ensure(pharmacyId)
@@ -99,7 +108,32 @@ export class UsersService {
     const ids = rows.map((r) => r.tenantUserId).filter(Boolean) as string[]
     const profiles = ids.length ? await this.prisma.user.findMany({ where: { id: { in: ids } }, select: PROFILE }) : []
     const byId = new Map(profiles.map((p) => [p.id, p]))
-    return rows.map((r) => view(r, r.tenantUserId ? byId.get(r.tenantUserId) : null))
+    const list = rows.map((r) => view(r, r.tenantUserId ? byId.get(r.tenantUserId) : null))
+    // Нет права на оклады — чисел в ответе нет вовсе: прятать их только на экране мало
+    if (actor && !hasPerm(actor, 'team.salary')) {
+      return list.map((u) => ({ ...u, salary: 0, bonusPercent: 0, bonusMade: 0, salaryProd: 0, salaryDay: 1, zarplataSkryta: true }))
+    }
+    return list
+  }
+
+  // Назначить роль «Владелец» и трогать владельца может только владелец; роль можно дать
+  // лишь такую, все права которой есть у самого назначающего — иначе кадровик выдал бы
+  // себе всё через новую роль. Права выключенных модулей (1.8.1) в счёт не идут: их нет
+  // ни у кого, и роль с ними назначить всё равно можно
+  private async mozhnoRol(actor: Actor | undefined, wantsOwner: boolean, roleId: string | undefined, pharmacyId: string) {
+    if (!actor || isOwner(actor)) return
+    if (wantsOwner) throw new ForbiddenException('Назначить владельца может только владелец')
+    if (!roleId || roleId === 'owner') return
+    const r = await this.roles.find(pharmacyId, roleId)
+    if (!r) return
+    const off = offPerms(actor.modulesOff)
+    const lishnie = (r.permissions || []).filter((p: string) => !off.has(p) && !hasPerm(actor, p))
+    if (lishnie.length) throw new ForbiddenException(`В роли «${r.name}» есть права, которых нет у вас — назначить её нельзя`)
+  }
+
+  private mozhnoZarplatu(actor: Actor | undefined, dto: Record<string, unknown>) {
+    if (!actor || hasPerm(actor, 'team.salary')) return
+    if (zarplataVZaprose(dto)) throw new ForbiddenException('Нет права менять оклад и бонусы сотрудника')
   }
 
   // Роль для новой записи: владелец — без роли (он может всё), остальные — выбранная
@@ -113,12 +147,15 @@ export class UsersService {
     return { role: 'cashier', roleId: r.id }
   }
 
-  async create(dto: CreateUserDto, pharmacyId: string) {
+  async create(dto: CreateUserDto, pharmacyId: string, actor?: Actor) {
     const name = (dto.name || '').trim()
     if (!name) throw new BadRequestException('Укажите имя сотрудника')
     const bad = passwordProblem(dto.password)
     if (bad) throw new BadRequestException(bad)
-    const { role, roleId } = await this.resolveRole(pharmacyId, dto.role === 'founder' || dto.roleId === 'owner', dto.roleId)
+    const wantsOwner = dto.role === 'founder' || dto.roleId === 'owner'
+    await this.mozhnoRol(actor, wantsOwner, dto.roleId, pharmacyId)
+    this.mozhnoZarplatu(actor, dto as unknown as Record<string, unknown>)
+    const { role, roleId } = await this.resolveRole(pharmacyId, wantsOwner, dto.roleId)
     // Шаг первый: бронь логина
     let acc
     try {
@@ -155,9 +192,15 @@ export class UsersService {
     return view(acc, profile)
   }
 
-  async update(id: string, dto: UpdateUserDto, currentAccountId: string, pharmacyId: string) {
+  async update(id: string, dto: UpdateUserDto, currentAccountId: string, pharmacyId: string, actor?: Actor) {
     const acc = await this.admin.account.findFirst({ where: { id, pharmacyId } })
     if (!acc) throw new NotFoundException('Сотрудник не найден')
+    // Владельца правит только владелец: иначе кадровик сменил бы ему пароль и вошёл сам
+    if (acc.role === 'founder' && actor && !isOwner(actor) && id !== currentAccountId) {
+      throw new ForbiddenException('Запись владельца меняет только владелец')
+    }
+    if (dto.roleId !== undefined) await this.mozhnoRol(actor, dto.roleId === 'owner', dto.roleId, pharmacyId)
+    this.mozhnoZarplatu(actor, dto as unknown as Record<string, unknown>)
 
     // Защита от лок-аута: нельзя заблокировать себя или единственного активного владельца
     if (dto.active === false) {

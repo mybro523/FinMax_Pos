@@ -197,13 +197,17 @@ export default function Settings() {
   const RAZDEL_KEY = 'apteka_nastroyki_razdel'
   const razdely = [
     { id: 'profil', label: 'Профиль', Icon: LuUser, show: true },
-    { id: 'chek', label: 'Чек и печать', Icon: LuReceiptText, show: can('settings.print') },
+    // Фискальный принтер (1.8.21) — своё право с 1.8.48: раздел открыт и тому, кому дан
+    // только он
+    { id: 'chek', label: 'Чек и печать', Icon: LuReceiptText, show: can('settings.print') || can('settings.fiskal') },
     { id: 'kategorii', label: 'Категории и типы', Icon: LuTags, show: can('settings.categories') },
     { id: 'dengi', label: 'Деньги', Icon: LuWallet, show: can('settings.expenseCategories') || can('settings.incomeCategories') || can('settings.payServices') },
-    { id: 'ustroystva', label: 'Кассы и устройства', Icon: LuMonitorSmartphone, show: can('settings.devices') },
+    // Пин-код кассы (1.8.42) — своё право с 1.8.48: раздел открыт и тому, кому дан только он
+    { id: 'ustroystva', label: 'Кассы и устройства', Icon: LuMonitorSmartphone, show: can('settings.devices') || can('settings.pin') },
     // Размер шрифта — настройка этого компьютера, всем (1.7.7)
     { id: 'shrift', label: 'Шрифт', Icon: LuType, show: true },
-    { id: 'kopiya', label: 'Резервная копия', Icon: LuDatabaseBackup, show: can('settings.backup') },
+    // «Стереть данные магазина» (1.8.11) живёт в этом же разделе — с 1.8.48 у него своё право
+    { id: 'kopiya', label: 'Резервная копия', Icon: LuDatabaseBackup, show: can('settings.backup') || can('settings.reset') },
     // История активности (1.8.26): кто что делал и удаление ошибочных записей
     { id: 'istoriya', label: 'История активности', Icon: LuHistory, show: can('activity.view') },
   ].filter((r) => r.show)
@@ -379,6 +383,8 @@ export default function Settings() {
             </>
           )}
 
+          {/* Дано только право на фискальный принтер (1.8.48) — в разделе лишь он один */}
+          {active === 'chek' && !can('settings.print') && isDesktop && fiskalOn && can('settings.fiskal') && <FiskalPanel />}
           {active === 'chek' && can('settings.print') && (
             <>
               {/* Что печатается на чеке: адрес, телефон, подпись — на сайте и в программе */}
@@ -393,7 +399,7 @@ export default function Settings() {
               {/* Чековый принтер настраивается на каждом компьютере отдельно — только в программе */}
               {isDesktop && <PrintPanel />}
               {/* Фискальный принтер Fiscat (1.8.21) — у каждой кассы своё устройство; только когда модуль включён */}
-              {isDesktop && fiskalOn && <FiskalPanel />}
+              {isDesktop && fiskalOn && can('settings.fiskal') && <FiskalPanel />}
               {/* Принтер этикеток — тоже у каждого компьютера свой */}
               {isDesktop && <LabelPrinterPanel />}
               {/* Экран покупателя — второй экран моноблока, тоже настройка этого компьютера */}
@@ -421,8 +427,9 @@ export default function Settings() {
             </>
           )}
 
-          {active === 'ustroystva' && can('settings.devices') && (
+          {active === 'ustroystva' && (
             <>
+              {can('settings.devices') && <>
               {/* Магазин без интернета (1.7.0): кассы подключаются к главному компьютеру по коду */}
               {isDesktop && user?.standalone && <SoloKassyPanel />}
               {!user?.standalone && <DevicesPanel />}
@@ -436,10 +443,11 @@ export default function Settings() {
               {!isDesktop && <PokupatelPanel />}
               {/* Маленькое табло покупателя на COM-порту (1.7.6) — и на сайте, и в программе */}
               <TabloPanel />
+              </>}
               {/* Пин-код кассы (1.8.42): без него кассир не убирает товар из чека. Задаёт
                   владелец, и только там, где есть сервер: у магазина без интернета настройка
                   жила бы на одном компьютере и до касс не дошла бы */}
-              {user?.role === 'founder' && !user?.standalone && <PinPanel />}
+              {can('settings.pin') && !user?.standalone && <PinPanel />}
             </>
           )}
 
@@ -483,9 +491,10 @@ export default function Settings() {
           )}
 
           {/* Опасная зона (1.8.11): владелец стирает тестовые данные перед передачей
-              магазина клиенту. Только для founder — у кассира кнопки нет вовсе. На
-              программе без интернета (standalone) своя база — очистку там пока не даём */}
-          {active === 'kopiya' && user?.role === 'founder' && !(isDesktop && user?.standalone) && (
+              магазина клиенту. С 1.8.48 — по праву «Настройки: стереть данные магазина»;
+              ни в одной заготовке роли его нет. На программе без интернета (standalone)
+              своя база — очистку там пока не даём */}
+          {active === 'kopiya' && can('settings.reset') && !(isDesktop && user?.standalone) && (
             <div className="panel mt" style={{ maxWidth: 640, borderColor: 'var(--danger, #e5484d)' }}>
               <h2><span className="h2-title"><span className="ic"><LuTriangleAlert size={17} /></span>{t('Опасная зона')}</span></h2>
               <p style={{ fontSize: 14, color: 'var(--muted)', lineHeight: 1.7, marginBottom: 12 }}>

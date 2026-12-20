@@ -86,20 +86,20 @@ test('схема магазина нигде не берётся из парам
   assert.deepEqual(offenders, [], 'схема из запроса вместо токена')
 })
 
-test('удаление записи истории и удаление смены — только владельцу (1.8.34)', () => {
+test('отмена записи истории и удаление смены — по своему праву, а не по праву смотреть (1.8.48)', () => {
   // Одно нажатие здесь убирает день работы (смену с чеками) или возвращает прежнюю цену
-  // товара. Права раздела «История активности» для этого мало: нужен владелец (OWNER_ONLY —
-  // право, которого нет ни в одной роли, и true оно только у founder)
+  // товара. Права раздела «История активности» для этого мало: нужно своё право
+  // «Настройки: отменять действия в истории» (до 1.8.48 — OWNER_ONLY, только владелец)
   const activity = read(path.join(SRC, 'activity', 'activity.controller.ts'))
   for (const m of ['@Delete(\':id\')', '@Get(\'shift/:id\')']) {
     const at = activity.indexOf(m)
     assert.ok(at > 0, `в истории активности нет метода ${m}`)
-    assert.ok(activity.slice(at, at + 160).includes('@Perm(OWNER_ONLY)'), `${m} в истории активности открыт не только владельцу`)
+    assert.ok(activity.slice(at, at + 160).includes("@Perm('activity.delete')"), `${m} в истории активности открыт по праву смотреть`)
   }
   const shifts = read(path.join(SRC, 'shifts', 'shifts.controller.ts'))
   const del = shifts.indexOf("@Delete(':id')")
   assert.ok(del > 0, 'у смен нет удаления')
-  assert.ok(shifts.slice(del, del + 160).includes('@Perm(OWNER_ONLY)'), 'смену со всеми чеками может удалить не только владелец')
+  assert.ok(shifts.slice(del, del + 160).includes("@Perm('activity.delete')"), 'смену со всеми чеками может удалить кто угодно')
 })
 
 test('у разделов, которые видны в истории, есть чем удалить документ (1.8.34)', () => {

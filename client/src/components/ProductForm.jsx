@@ -18,6 +18,7 @@ import { repackAsk, repackNeeded, r2, vesUpp } from '../lib/vesUpak'
 import { priceFromMarkup, markupOf } from '../lib/pricing'
 import { isDesktop } from '../lib/desktop'
 import RecipeEditor from './RecipeEditor'
+import { useCan } from '../db/auth'
 
 // Палец — основной указатель (телефон, планшет), и это не программа для Windows — как у
 // кнопки камеры (KameraKnopka)
@@ -161,6 +162,7 @@ export function productPayload(f, { normalizeBarcode = (v) => v } = {}) {
 // stockLabel — подпись поля остатка: со «Склада» это «На складе» (1.8.14), чтобы было
 // видно, что число ложится на склад, а не в магазин
 export default function ProductForm({ value, onChange, autoFocus = 'barcode', arrival = false, stockLabel = 'Остаток' }) {
+  const can = useCan()
   // Модуль «Срок годности» выключен у магазина — поля срока в карточке нет
   const srokOn = useModul('expiry')
   // Модуль «Сырьё и состав» (1.8.11) выключен — нет ни редактора состава, ни галочки «Сырьё»
@@ -579,8 +581,9 @@ export default function ProductForm({ value, onChange, autoFocus = 'barcode', ar
         </div>
       )}
 
-      {/* ── Состав: из какого сырья собирается товар (1.8.5); модуль «Сырьё и состав» (1.8.11) ── */}
-      {!arrival && rawOn && (
+      {/* ── Состав: из какого сырья собирается товар (1.8.5); модуль «Сырьё и состав» (1.8.11).
+          С 1.8.48 — по праву «Сырьё: техкарта» ── */}
+      {!arrival && rawOn && can('raw.recipe') && (
         <RecipeEditor
           value={value.recipe}
           onChange={(r) => set('recipe', r)}

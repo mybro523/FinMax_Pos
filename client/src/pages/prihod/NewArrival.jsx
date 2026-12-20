@@ -1096,7 +1096,7 @@ export default function NewArrival({ products, suppliers, onSaved, raw = false, 
                 (1.8.45), и его же приход спишет сырьё. Модуль «Сырьё и состав» (1.8.11) */}
             {/* vseTovary, а не products: на этой вкладке в products лежат только товары для
                 продажи, и сырьё — то, ради чего техкарта и нужна — в списке не нашлось бы */}
-            {nov && rawOn && !raw && (
+            {nov && rawOn && !raw && can('raw.recipe') && (
               <div className="prh-nov-recipe" style={{ marginTop: 10, paddingTop: 10, borderTop: '1px solid var(--border)' }}>
                 {/* Техкарта считается на ОДНУ штуку товара, а не на упаковку: у ячейки
                     яиц (1.8.45) это «из чего делается 1 шт», а не «1 ячейка» */}
@@ -1225,7 +1225,7 @@ function TehkartaBlok({ tovar, units, products, toast }) {
     <div className="prh-tk" data-testid="prh-tk" style={{ marginTop: 10, paddingTop: 10, borderTop: '1px solid var(--border)' }}>
       <div className="prh-tk-head">
         <b>{t('Техкарта')}: {tovar.name}</b>
-        {can('products.edit') && (
+        {can('raw.recipe') && (
           <button type="button" className="btn ghost" onClick={otkryt} data-testid="prh-tk-edit">{t('Изменить')}</button>
         )}
       </div>

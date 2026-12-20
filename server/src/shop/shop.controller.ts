@@ -1,7 +1,6 @@
-import { BadRequestException, Body, Controller, ForbiddenException, Get, HttpException, HttpStatus, Ip, Post, Query } from '@nestjs/common'
-import { CurrentUser } from '../auth/decorators'
+import { BadRequestException, Body, Controller, Get, HttpException, HttpStatus, Ip, Post, Query } from '@nestjs/common'
+import { CurrentUser, Perm } from '../auth/decorators'
 import { PharmaciesService } from '../admin/pharmacies.service'
-import { isOwner } from '../auth/permissions'
 import { LoginThrottle } from '../auth/throttle'
 import { PinService } from './pin.service'
 
@@ -11,8 +10,9 @@ import { PinService } from './pin.service'
 // который AuthGuard кладёт в req.user по учётной записи) — свой логотип видит любой
 // сотрудник, чужой так не получить.
 //
-// Пин-код кассы (1.8.42) — наоборот, настройка самого магазина: его задаёт владелец
-// магазина, и без него кассир не убирает товар из чека.
+// Пин-код кассы (1.8.42) — наоборот, настройка самого магазина: без него кассир не
+// убирает товар из чека. До 1.8.48 его задавал только владелец; теперь это право
+// «Настройки: пин-код кассы».
 @Controller('shop')
 export class ShopController {
   // Подбор пина с сайта: четыре цифры — это 10 000 вариантов, и без счётчика попыток
@@ -38,10 +38,10 @@ export class ShopController {
     return this.pin.status()
   }
 
-  // Поставить или снять пин — только владелец магазина. Пустая строка снимает защиту
+  // Поставить или снять пин. Пустая строка снимает защиту
   @Post('pos-pin')
-  async pinSet(@Body() body: any, @CurrentUser() u: any) {
-    if (!isOwner(u)) throw new ForbiddenException('Пин-код кассы задаёт владелец')
+  @Perm('settings.pin')
+  async pinSet(@Body() body: any) {
     const pin = body?.pin
     if (pin !== undefined && typeof pin !== 'string') throw new BadRequestException('Пин-код — только цифры')
     return this.pin.set(String(pin ?? ''))

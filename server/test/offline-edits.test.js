@@ -277,7 +277,12 @@ test('сотрудники и роли с кассы (1.4.16): только от
   assert.equal(parseRoleUpdate({ id: 'owner', at: AT, set: { permissions: [] } }, NOW).id, 'owner')
   assert.deepEqual(parseRoleUpdate({ id: 'r-k1', at: AT, set: { permissions: ['pos.sell'] }, base: { permissions: [] } }, NOW).set, { permissions: ['pos.sell'] })
 
-  for (const t of ['user.create', 'user.update', 'user.delete', 'role.create', 'role.update', 'role.delete']) {
-    assert.deepEqual(OP_PERMISSIONS[t], ['owner.only'], t)
+  // 1.8.48: кадры и роли — права, а не «только владелец». Сами запреты (владельца трогает
+  // только владелец, лишнего себе не выдать) проверяет sync/team.ts
+  for (const t of ['user.create', 'user.update', 'user.delete']) {
+    assert.deepEqual(OP_PERMISSIONS[t], ['team.edit'], t)
+  }
+  for (const t of ['role.create', 'role.update', 'role.delete']) {
+    assert.deepEqual(OP_PERMISSIONS[t], ['roles.edit'], t)
   }
 })

@@ -16,14 +16,14 @@
 //     «Расхождениях», касса узнаёт новый логин при обмене;
 //   • роль с таким же названием уже есть — это та же роль (номер кассы ведёт к ней);
 //   • отказы — те же, что на сайте, теми же словами.
-import { cleanModulesOff } from '../common/moduli'
+import { cleanModulesOff, offPerms } from '../common/moduli'
 import { createHash } from 'node:crypto'
 import { Prisma } from '@prisma/client'
 import { AdminDbService } from '../admin/admin-db.service'
 import { AccountCache } from '../admin/account-cache.service'
 import { EventsGateway } from '../events/events.gateway'
 import { RolesService } from '../roles/roles.service'
-import { ALL_PERMISSIONS, isPermission, OWNER_ROLE } from '../auth/permissions'
+import { ALL_PERMISSIONS, hasPerm, isPermission, OWNER_ROLE } from '../auth/permissions'
 import { conflictNote, EditOutcome, forgetStamps, lastEditOf, resolveEdit, same, stamp, stampsOf } from '../common/stamps'
 import { aliasOf, EditCtx, EditKit, setAlias } from './edits'
 import { parseRemove, parseRoleCreate, parseRoleUpdate, parseUserCreate, parseUserDelete, parseUserUpdate, Reject } from './payload'
@@ -52,6 +52,39 @@ export const TEAM_TEXT = {
   systemRename: 'Системную роль нельзя переименовать',
   systemDelete: 'Системную роль удалить нельзя',
   ownerName: 'Это имя занято ролью владельца',
+  // Кадры и права в руках не владельца (1.8.48)
+  ownerAssign: 'Назначить владельца может только владелец',
+  ownerEdit: 'Запись владельца меняет только владелец',
+  chuzhiePrava: 'Этих прав нет у вас самих — распоряжаться ими нельзя',
+  chuzhayaZarplata: 'Нет права менять оклад и бонусы сотрудника',
+}
+
+// ── Кадры с кассы без связи (1.8.48) ──
+// Права «Сотрудники» и «Роли и права» может иметь не только владелец. Запреты здесь — те
+// же, что на сайте (users.service, roles.service): владельца трогает только владелец, роль
+// «Владелец» назначает только он, а право, которого у кадровика нет, он не положит в роль
+// и не уберёт из неё. Без этого кассир с правом на роли выдал бы себе всё и стал бы хозяином
+const vladelec = (ctx: EditCtx) => !ctx.actor || ctx.actor.role === 'founder'
+
+// Права выключенных модулей (1.8.1) в счёт не идут: их нет ни у кого, включая владельца
+function svoiPrava(ctx: EditCtx, keys: string[]) {
+  if (vladelec(ctx)) return
+  const off = offPerms(ctx.actor!.modulesOff)
+  if (keys.some((k) => !off.has(k) && !hasPerm(ctx.actor!, k))) throw new Reject(TEAM_TEXT.chuzhiePrava)
+}
+
+async function mozhnoRol(ctx: EditCtx, team: TeamKit, pharmacyId: string, roleId: string | null | undefined) {
+  if (vladelec(ctx)) return
+  if (roleId === 'owner') throw new Reject(TEAM_TEXT.ownerAssign)
+  if (!roleId) return
+  const r = await team.roles.find(pharmacyId, aliasOf(ctx.aliases, 'role', roleId))
+  if (r) svoiPrava(ctx, r.permissions || [])
+}
+
+const ZARPLATA = ['salary', 'bonusPercent', 'bonusMade', 'salaryProd', 'salaryDay']
+function mozhnoZarplatu(ctx: EditCtx, set: Record<string, any>) {
+  if (vladelec(ctx) || hasPerm(ctx.actor!, 'team.salary')) return
+  if (ZARPLATA.some((k) => set?.[k] !== undefined)) throw new Reject(TEAM_TEXT.chuzhayaZarplata)
 }
 
 const pick = (set: Record<string, any>, fields: string[]) => Object.fromEntries(fields.map((f) => [f, set[f]]))
@@ -114,6 +147,8 @@ const profileOf = (p: { fullName?: string; salary?: number; bonusPercent?: numbe
 
 // ── Новый сотрудник ──
 async function userCreate(tx: Tx, p: ReturnType<typeof parseUserCreate>, ctx: EditCtx, kit: EditKit, team: TeamKit, pharmacyId: string): Promise<string> {
+  await mozhnoRol(ctx, team, pharmacyId, p.roleId)
+  mozhnoZarplatu(ctx, p as unknown as Record<string, any>)
   const existing = await team.admin.account.findUnique({ where: { id: p.id } })
   if (existing) {
     if (existing.pharmacyId !== pharmacyId) throw new Reject('Сотрудник не найден')
@@ -163,6 +198,10 @@ async function userUpdate(tx: Tx, p: ReturnType<typeof parseUserUpdate>, ctx: Ed
   const out: EditOutcome = resolveEdit(p.set, p.base, current, stamps, p.at)
   const extra: Record<string, any> = {}
   const actor = ctx.actor?.accountId
+  // Кадры в руках не владельца (1.8.48) — те же запреты, что на сайте
+  if (acc.role === 'founder' && acc.id !== actor && !vladelec(ctx)) throw new Reject(TEAM_TEXT.ownerEdit)
+  if (p.set.roleId !== undefined) await mozhnoRol(ctx, team, pharmacyId, p.set.roleId)
+  mozhnoZarplatu(ctx, p.set)
   const drop = (f: string) => {
     out.apply = out.apply.filter((x) => x !== f)
     out.overrode = out.overrode.filter((x) => x !== f)
@@ -273,6 +312,7 @@ const knownPerms = (list: string[]) => list.filter(isPermission)
 // ── Новая роль ──
 async function roleCreate(tx: Tx, p: ReturnType<typeof parseRoleCreate>, ctx: EditCtx, kit: EditKit, team: TeamKit, pharmacyId: string): Promise<string> {
   if (p.name.toLowerCase() === OWNER_ROLE.name.toLowerCase()) throw new Reject(TEAM_TEXT.ownerName)
+  svoiPrava(ctx, knownPerms(p.permissions))
   const existing = await team.admin.role.findUnique({ where: { id: p.id } })
   if (existing) {
     if (existing.pharmacyId !== pharmacyId) throw new Reject('Роль не найдена')
@@ -302,7 +342,11 @@ async function roleUpdate(tx: Tx, p: ReturnType<typeof parseRoleUpdate>, ctx: Ed
   const r = await team.admin.role.findFirst({ where: { id: rid, pharmacyId } })
   if (!r) return null
   const set = { ...p.set }
-  if (set.permissions) set.permissions = knownPerms(set.permissions)
+  if (set.permissions) {
+    set.permissions = knownPerms(set.permissions)
+    const perms: string[] = set.permissions
+    svoiPrava(ctx, [...perms.filter((k) => !r.permissions.includes(k)), ...r.permissions.filter((k) => !perms.includes(k))])
+  }
   const current = { name: r.name, description: r.description, permissions: r.permissions }
   const out = resolveEdit(set, p.base, current, await stampsOf(tx, 'Role', r.id), p.at)
   const extra: Record<string, any> = {}

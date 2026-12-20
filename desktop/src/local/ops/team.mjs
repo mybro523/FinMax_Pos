@@ -13,6 +13,8 @@
 //
 // Список сотрудников и ролей — тот, что сервер отдал владельцу (раздел team). Его ещё не
 // было на этой кассе — запрос уходит на сервер, как раньше ({ __remote }).
+import { hasPerm } from '../accounts.mjs'
+import { offPerms } from '../moduli.mjs'
 import { bodyOf, checker } from '../check.mjs'
 import { bad, getMeta, inTx, newId, notFound, q } from '../db.mjs'
 import { enqueue } from '../docs.mjs'
@@ -40,6 +42,11 @@ export const TEAM_TEXT = {
   ownerName: 'Это имя занято ролью владельца',
   roleExists: (name) => `Роль «${name}» уже есть`,
   roleInUse: (n) => `На этой роли ${n} сотрудник(ов). Сначала переведите их на другую роль`,
+  // Кадры и права в руках не владельца (1.8.48) — те же слова, что на сервере (sync/team.ts)
+  ownerAssign: 'Назначить владельца может только владелец',
+  ownerEdit: 'Запись владельца меняет только владелец',
+  chuzhiePrava: 'Этих прав нет у вас самих — распоряжаться ими нельзя',
+  chuzhayaZarplata: 'Нет права менять оклад и бонусы сотрудника',
   permsList: 'Права должны быть списком',
   noPassword: 'Пароль слишком короткий (минимум 6 символов)',
 }
@@ -88,13 +95,43 @@ function roleView(db, r) {
   return { id: r.id, name: r.name, description: r.description, system: r.system ?? null, permissions: parse(r.permissions, []), people }
 }
 
+// ── Кадры в руках не владельца (1.8.48) ──
+// Права «Сотрудники» и «Роли и права» теперь можно выдать сотруднику. Чтобы через них
+// нельзя было стать хозяином магазина, здесь те же три запрета, что на сервере
+// (users.service, roles.service, sync/team.ts): владельца трогает только владелец, роль
+// «Владелец» назначает только он, а право, которого у него самого нет, он не положит в
+// роль и не уберёт из неё. Права выключенных модулей (1.8.1) в счёт не идут
+const vladelec = (user) => user?.role === 'founder'
+function svoiPrava(user, keys) {
+  if (vladelec(user)) return
+  const off = offPerms(user?.modulesOff)
+  if (keys.some((k) => !off.has(k) && !hasPerm(user, k))) throw bad(TEAM_TEXT.chuzhiePrava)
+}
+function mozhnoRol(db, user, roleId) {
+  if (vladelec(user)) return
+  if (roleId === OWNER.id) throw bad(TEAM_TEXT.ownerAssign)
+  if (!roleId) return
+  const r = q(db, 'SELECT * FROM team_roles WHERE id = ?').get(roleId)
+  if (r) svoiPrava(user, parse(r.permissions, []))
+}
+const ZARPLATA = ['salaryC', 'bonusBp', 'bonusMadeC', 'salaryProdC', 'salaryDay']
+function mozhnoZarplatu(user, profile) {
+  if (vladelec(user) || hasPerm(user, 'team.salary')) return
+  if (ZARPLATA.some((k) => profile?.[k] !== undefined)) throw bad(TEAM_TEXT.chuzhayaZarplata)
+}
+
 // ── Списки ──
-export function usersList(db) {
+export function usersList(db, user) {
   // Нужны оба списка: без сотрудников магазина окно показало бы оклад и ФИО пустыми, а
   // сохранение карточки затёрло бы их на сервере
   if (!loaded(db) || !staffLoaded(db)) return { __remote: true }
   // Как у сервера: владельцы первыми, дальше — в порядке заведения
-  return q(db, "SELECT * FROM team_accounts ORDER BY CASE WHEN role = 'founder' THEN 0 ELSE 1 END, ord, createdAt").all().map((a) => userView(db, a))
+  const list = q(db, "SELECT * FROM team_accounts ORDER BY CASE WHEN role = 'founder' THEN 0 ELSE 1 END, ord, createdAt").all().map((a) => userView(db, a))
+  // Нет права на оклады (1.8.48) — чисел в ответе нет вовсе, как и у сервера
+  if (user && !hasPerm(user, 'team.salary')) {
+    return list.map((u) => ({ ...u, salary: 0, bonusPercent: 0, bonusMade: 0, salaryProd: 0, salaryDay: 1, zarplataSkryta: true }))
+  }
+  return list
 }
 
 export function rolesList(db) {
@@ -197,7 +234,9 @@ export function createUser(ctx, raw) {
   c.done()
   if (!name) throw bad(TEAM_TEXT.noName)
   if (typeof dto.passwordSealed !== 'string' || !dto.passwordSealed) throw bad(TEAM_TEXT.noPassword)
+  mozhnoZarplatu(ctx.user, profile)
   return inTx(db, () => {
+    mozhnoRol(db, ctx.user, dto.role === 'founder' ? OWNER.id : roleId || null)
     if (loginTakenHere(db, name)) throw bad(TEAM_TEXT.loginTaken(name))
     const r = roleFor(db, dto.role === 'founder' ? OWNER.id : roleId || null)
     const id = newId()
@@ -246,6 +285,10 @@ export function updateUser(ctx, id, raw) {
     const acc = q(db, 'SELECT * FROM team_accounts WHERE id = ?').get(id)
     if (!acc) throw notFound(TEAM_TEXT.notFound)
     const me = ctx.user.accountId
+    // Кадры в руках не владельца (1.8.48)
+    if (acc.role === 'founder' && acc.id !== me && !vladelec(ctx.user)) throw bad(TEAM_TEXT.ownerEdit)
+    if (roleId !== undefined) mozhnoRol(db, ctx.user, roleId === OWNER.id ? OWNER.id : roleId || null)
+    mozhnoZarplatu(ctx.user, profile)
     // Защита от того, чтобы магазин остался без владельца, — как на сайте
     if (active === false && acc.active) {
       if (id === me) throw bad(TEAM_TEXT.blockSelf)
@@ -372,6 +415,7 @@ export function createRole(ctx, raw) {
   const name = roleName(dto.name)
   const description = String(dto.description ?? '').trim().slice(0, MAX_ROLE_DESC)
   const permissions = permsOf(dto.permissions ?? [])
+  svoiPrava(ctx.user, permissions)
   return inTx(db, () => {
     if (roleNameTaken(db, name)) throw bad(TEAM_TEXT.roleExists(name))
     const id = newId()
@@ -419,6 +463,8 @@ export function updateRole(ctx, id, raw) {
     if (dto.permissions !== undefined) {
       const perms = permsOf(dto.permissions)
       const was = parse(r.permissions, [])
+      // Добавленное и убранное — только из своих прав (1.8.48)
+      svoiPrava(ctx.user, [...perms.filter((k) => !was.includes(k)), ...was.filter((k) => !perms.includes(k))])
       if (perms.length !== was.length || perms.some((x) => !was.includes(x))) {
         set.permissions = perms
         base.permissions = was

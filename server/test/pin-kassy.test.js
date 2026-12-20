@@ -92,9 +92,12 @@ test('негодный пин не сохраняется', async () => {
   assert.equal(rows.has(PIN_KEY), false)
 })
 
-test('задаёт пин только владелец, и отпечаток наружу не отдаётся', () => {
+test('пин задаёт тот, кому дано право, и отпечаток наружу не отдаётся', () => {
   const ctrl = SRC('shop', 'shop.controller.ts')
-  assert.match(ctrl, /if \(!isOwner\(u\)\) throw new ForbiddenException/, 'кассир пин не задаёт')
+  // 1.8.48: вместо «только владелец» — право «Настройки: пин-код кассы»
+  const at = ctrl.indexOf("@Post('pos-pin')")
+  assert.ok(at > 0, 'нет метода, который задаёт пин')
+  assert.ok(ctrl.slice(at, at + 160).includes("@Perm('settings.pin')"), 'пин задаёт кто угодно')
   assert.match(ctrl, /popytki\.retryAfterAny/, 'подбор с сайта ограничен счётчиком попыток')
   assert.match(ctrl, /HttpStatus\.TOO_MANY_REQUESTS/)
 

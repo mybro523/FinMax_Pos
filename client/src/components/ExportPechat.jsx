@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { flushSync } from 'react-dom'
 import { LuFileSpreadsheet, LuPrinter } from 'react-icons/lu'
 import { useToast } from './ui'
+import { useCan } from '../db/auth'
 import PrintDoc, { PrintFoot, PrintHead } from './PrintDoc'
 import { useT } from '../lib/i18n'
 import { derzhatList, pechat, vzyatList } from '../lib/pechat'
@@ -24,10 +25,17 @@ function pechatatList() {
 // Excel собирает страница (onExcel) — библиотека подгружается по клику.
 // «Печать» печатает лист PrintSheet этой же страницы: на сайте — окном печати
 // браузера, в программе — через её экран печати с предпросмотром (lib/pechat.js).
+//
+// Право «Выгрузка в Excel и печать списков» (1.8.48) спрашивается здесь, в одном месте:
+// кнопки стоят в двух десятках разделов, и забыть про них в новом было бы легко. Нет
+// права — кнопок нет нигде. До 1.8.48 выгрузка была открыта всем, поэтому миграция
+// выдала это право всем заведённым ролям: ничего не пропало
 export default function ExportPechat({ onExcel }) {
   const t = useT()
   const toast = useToast()
+  const can = useCan()
   const [busy, setBusy] = useState(false)
+  if (!can('export.data')) return null
   return (
     <>
       <button
