@@ -28,15 +28,21 @@ export class TenantSchemaService {
 
   constructor(private admin: AdminDbService) {}
 
-  // Последняя миграция в наборе — её имя запоминается у магазина, чтобы потом было
-  // видно, какие схемы уже обновлены, а какие ещё нет
+  // ── Чем помечается обновлённая схема магазина ──
+  // Имя последней миграции И их количество: «20261220_tehkarta_vsegda_zaranee·17».
+  //
+  // Одного имени мало. 20.12.2026 в наборе появились две миграции, чьи имена по
+  // алфавиту встали РАНЬШЕ уже применённой последней, — последняя не изменилась, и
+  // обновлялка сочла все магазины обновлёнными, хотя новых колонок у них не было.
+  // Количество меняется от любой новой миграции, как бы её ни назвали.
   latestMigration(): string {
     if (!existsSync(MIGRATIONS_DIR)) return ''
     const names = readdirSync(MIGRATIONS_DIR, { withFileTypes: true })
       .filter((e) => e.isDirectory())
       .map((e) => e.name)
       .sort()
-    return names[names.length - 1] || ''
+    const last = names[names.length - 1] || ''
+    return last ? `${last}·${names.length}` : ''
   }
 
   private assertSafe(schema: string): void {
