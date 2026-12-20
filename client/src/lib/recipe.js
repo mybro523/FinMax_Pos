@@ -27,11 +27,15 @@ export const madeAhead = (p) => p?.recipeMode === 'production'
 // заранее сырьё уже списано выпуском — списать его второй раз было бы двойным расходом
 export const isSaleComposite = (p) => isComposite(p) && !madeAhead(p)
 
-// Режим, который карточка товара отправляет на сервер. Техкарту убрали, а переключатель
-// в форме остался на «выпуском» — товар не должен уйти выпускаемым: иначе он попал бы
-// в список «что выпускаем» без состава, и выпускать было бы нечего
-export const recipeModeFor = (recipe, mode) =>
-  (Array.isArray(recipe) ? recipe.length : 0) > 0 && mode === 'production' ? 'production' : 'sale'
+// Режим, который карточка товара отправляет на сервер.
+//
+// 1.8.45 (решение владельца 20.12.2026): выбора больше нет — товар с техкартой ВСЕГДА
+// «делается заранее»: сырьё уходит при приходе готового, а у самого товара обычный
+// остаток. Аргумент mode оставлен ради прежних вызовов и больше ни на что не влияет.
+// Без техкарты режим остаётся 'sale': товар без состава не должен числиться
+// выпускаемым — выпускать тогда нечего
+export const recipeModeFor = (recipe) =>
+  (Array.isArray(recipe) ? recipe.length : 0) > 0 ? 'production' : 'sale'
 
 // Ингредиент по id — из списка товаров (Map или массив)
 export function ingredientOf(byId, id) {
@@ -55,7 +59,9 @@ export const recipeQtyText = (ingredient, units) => (isVesovoy(ingredient) ? kgT
 // грамм муки, рулон плёнки, набор (1.8.32). Раньше тут всегда было «шт», и у сырья в
 // граммах подпись врала: «7 шт» вместо «7 г»
 export const recipeUnitLabel = (ingredient) => {
-  if (isVesovoy(ingredient)) return String(ingredient?.unit || 'кг')
+  // Не само слово единицы, а то, в чём считают: у мешка муки (1.8.45) это килограммы,
+  // а не «мешок» — в техкарту вписывают 0,2 кг, а не 0,2 мешка
+  if (isVesovoy(ingredient)) return edinica(ingredient) || 'кг'
   return opensPack(ingredient) ? 'шт' : edinica(ingredient)
 }
 

@@ -22,7 +22,18 @@ export const KG = 1000
 // 500 000, мешок-«биг-бэг» тонна — 1 000 000. До 1.5.12 предел был 100 000 — мешок 100 кг
 export const MAX_UPP = 1_000_000
 
-export const isDrob = (unit: unknown) => DROBNYE.includes(String(unit ?? '').trim().toLowerCase())
+// ── Единицы-упаковки: мешок и ячейка (1.8.45) ──
+// У мешка и ячейки внутри лежит другая единица: в мешке килограммы, в ячейке штуки.
+// Поэтому мешок считается дробно, как килограмм (внутри тысячные — граммы), а ячейка —
+// целыми штуками, как пачка. Та же карта у окна (client/src/lib/units.js, UPAKOVKI) и у
+// программы (desktop/src/local/piece.mjs): разойдись они — сумма чека кассы без связи не
+// сошлась бы с пересчётом сервера
+export const UPAKOVKI: Record<string, string> = { 'мешок': 'кг', 'ячейка': 'шт' }
+const edKey = (unit: unknown) => String(unit ?? '').trim().toLowerCase()
+// Что внутри упаковки: 'кг' у мешка, 'шт' у ячейки. У остальных единиц — null
+export const vnutriUpak = (unit: unknown) => UPAKOVKI[edKey(unit)] || null
+
+export const isDrob = (unit: unknown) => DROBNYE.includes(vnutriUpak(unit) || edKey(unit))
 
 // Единица обязательна (может быть null — тогда товар штучный): без неё своя цена дробного
 // товара — за килограмм — легла бы на каждый грамм, и сумма вышла бы в тысячу раз больше

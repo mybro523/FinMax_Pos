@@ -34,6 +34,15 @@ export function normalizeRecipe(input: any): RecipeLine[] {
 // списание, которое здесь намеренно не поддерживается.
 export async function saveRecipe(tx: Tx, productId: string, recipe: RecipeLine[]) {
   await tx.recipeItem.deleteMany({ where: { productId } })
+  // ── Режим техкарты задаётся здесь, а не приходит с окна (1.8.45) ──
+  // Выбора «собирается при продаже / делается заранее» больше нет: есть техкарта —
+  // значит делается заранее. Ставим сами, а не верим присланному: сайт или касса
+  // прежней версии всё ещё пришлёт 'sale', и товар стал бы собираться в чеке.
+  // Без техкарты — 'sale': товар без состава не должен числиться выпускаемым
+  await tx.product.update({
+    where: { id: productId },
+    data: { recipeMode: recipe.length ? 'production' : 'sale' },
+  })
   if (!recipe.length) return
   const ids = recipe.map((r) => r.ingredientId)
   if (ids.includes(productId)) throw new BadRequestException('Товар не может быть ингредиентом сам себя')

@@ -265,7 +265,9 @@ export default function Returns() {
       .map((i) => {
         const prod = products.find((p) => p.id === i.productId)
         const drob = isVesovoy({ unit: i.unit }) || isVesovoy(prod)
-        return `${i.name} ×${drob ? `${kgText(i.units)} ${t(isVesovoy({ unit: i.unit }) ? i.unit : edinica(prod))}` : i.units}`
+        // Единица, в которой считают: у мешка (1.8.45) это килограммы, а не «мешок» —
+        // иначе «×1,5 мешок» значило бы полтора мешка вместо полутора килограммов
+        return `${i.name} ×${drob ? `${kgText(i.units)} ${t(isVesovoy({ unit: i.unit }) ? edinica({ unit: i.unit }) : edinica(prod))}` : i.units}`
       })
       .join(', ') + ((r.items || []).some((i) => !i.restock) ? ` (${t('часть списана')})` : '') + (isOtmena(r) ? ` (${t('Отмена чека')})` : '')
   const exCols = [
@@ -540,7 +542,7 @@ export default function Returns() {
                     .map((i) => {
                       const prod = products.find((p) => p.id === i.productId)
                       const drob = isVesovoy({ unit: i.unit }) || isVesovoy(prod)
-                      return `${i.name} ×${drob ? `${kgText(i.units)} ${t(isVesovoy({ unit: i.unit }) ? i.unit : edinica(prod))}` : i.units}`
+                      return `${i.name} ×${drob ? `${kgText(i.units)} ${t(isVesovoy({ unit: i.unit }) ? edinica({ unit: i.unit }) : edinica(prod))}` : i.units}`
                     })
                     .join(', ')
                     .slice(0, phone ? undefined : 60)}

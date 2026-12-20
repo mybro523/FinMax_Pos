@@ -260,7 +260,7 @@ function NewReturn({ products, suppliers, sup, arrivals }) {
             <label className="prh-unit">
               <NumberInput ref={qtyRef} integer={!(draft?.ves && !draft?.div)} value={form.qty} onChange={numField('qty')} onKeyDown={onEnter} disabled={!draft} aria-label={t('Количество')} />
               {/* Товар не выбран — «шт», как в новом поступлении (17.11.2026: товары по одной штуке — в «шт») */}
-              <span>{draft ? t(draft.ves && draft.div ? 'уп' : draft.unit) : t('шт')}</span>
+              <span>{draft ? t(draft.upak || (draft.ves && draft.div ? 'уп' : draft.unit)) : t('шт')}</span>
             </label>
             {/* Делимая упаковка — штуки сверх упаковок, весовой в мешке — килограммы (1.5.12) */}
             {draft?.div && (

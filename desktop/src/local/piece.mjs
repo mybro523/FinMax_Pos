@@ -19,7 +19,18 @@ import { uppOf } from './units.mjs'
 export const DROBNYE = ['кг', 'л', 'м', 'м²']
 // Граммов (тысячных) в одной единице дробного товара
 export const KG = 1000
-export const isDrob = (unit) => DROBNYE.includes(String(unit ?? '').trim().toLowerCase())
+// ── Единицы-упаковки: мешок и ячейка (1.8.45) ──
+// У мешка и ячейки внутри лежит другая единица: в мешке килограммы, в ячейке штуки.
+// Поэтому мешок считается дробно, как килограмм (внутри тысячные — граммы), а ячейка —
+// целыми штуками, как пачка. Та же карта у окна (client/src/lib/units.js, UPAKOVKI) и у
+// сервера (server/src/common/piece.ts): разойдись они — сумма чека кассы без связи не
+// сошлась бы с пересчётом сервера
+export const UPAKOVKI = { 'мешок': 'кг', 'ячейка': 'шт' }
+const edKey = (unit) => String(unit ?? '').trim().toLowerCase()
+// Что внутри упаковки: 'кг' у мешка, 'шт' у ячейки. У остальных единиц — null
+export const vnutriUpak = (unit) => UPAKOVKI[edKey(unit)] || null
+
+export const isDrob = (unit) => DROBNYE.includes(vnutriUpak(unit) || edKey(unit))
 
 // Сколько внутренних единиц в одной «штуке» своей цены: у штучного одна, у дробного 1000
 export const pieceUnits = (x) => (isDrob(x?.unit) ? KG : 1)

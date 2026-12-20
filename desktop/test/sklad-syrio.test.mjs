@@ -13,20 +13,23 @@
 // Запуск: npm test (в папке desktop)
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { openDb, q } from '../src/local/db.mjs'
+import { openDb } from '../src/local/db.mjs'
 import { PHARMACY_SCHEMA } from '../src/local/schema.mjs'
 import { applySnapshot } from '../src/local/snapshot.mjs'
 import { skladUnitsOf, unitsOf } from '../src/local/stock.mjs'
 import { NOW, day, product, rows, row } from '../test-support/pharmacy.mjs'
 
 // Последний шаг схемы и есть переезд
-const PEREEZD = PHARMACY_SCHEMA[PHARMACY_SCHEMA.length - 1]
+// Искать шаг по его тексту, а не «последний в списке»: каждая следующая версия
+// дописывает свой шаг в конец, и тест молча проверял бы чужую миграцию (поймано в 1.8.45)
+const NOMER = PHARMACY_SCHEMA.findIndex((s) => s.includes('FROM sklad_batches b JOIN products p'))
+const PEREEZD = PHARMACY_SCHEMA[NOMER]
 
 const shelf = (db, id) => unitsOf(db, id, NOW).units
 
 // База прежней версии: всё, кроме последнего шага
 function doObnovleniya() {
-  const db = openDb(':memory:', PHARMACY_SCHEMA.slice(0, -1))
+  const db = openDb(':memory:', PHARMACY_SCHEMA.slice(0, NOMER))
   applySnapshot(
     db,
     {

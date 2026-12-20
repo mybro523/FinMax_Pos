@@ -32,11 +32,12 @@ const num = (v) => {
 // id самого товара (себя в техкарту класть нельзя; у нового его ещё нет — null).
 // unit — единица товара (подпись «на 1 шт»), price — его цена продажи (прибыль в итогах).
 //
-// mode (1.8.33) — когда списывается сырьё: 'sale' (по умолчанию) — в момент продажи, как
-// было; 'production' — заранее, когда готовое оприходуют (1.8.36: отдельной накладной
-// «Выпуск продукции» больше нет — сырьё списывает сам приход торта). Переключатель
-// показывается, только когда в техкарте есть строки и передан onMode: без него выбирать нечего.
-export default function RecipeEditor({ value, onChange, products, selfId = null, unit = 'шт', price = '', mode = 'sale', onMode = null }) {
+// С 1.8.45 выбора «когда списывается сырьё» больше нет (решение владельца 20.12.2026:
+// «убери собирается при продаже, оставь только делается заранее»): товар с техкартой всегда
+// делается заранее — сырьё списывает приход готового, а у самого товара обычный остаток.
+// Путь «собирается в чеке» в коде остался — им ещё живут кассы прежних версий и старые
+// документы, но новый товар туда уже не попадёт
+export default function RecipeEditor({ value, onChange, products, selfId = null, unit = 'шт', price = '' }) {
   const t = useT()
   const can = useCan()
   const toast = useToast()
@@ -67,8 +68,9 @@ export default function RecipeEditor({ value, onChange, products, selfId = null,
   // строка в расчёт не идёт
   const zapolnennye = recipe.filter((r) => Number(r.units) > 0)
   const composite = zapolnennye.length > 0
-  // Делается заранее выпуском (1.8.33): у товара свой остаток, сырьё уходит при выпуске
-  const vypusk = mode === 'production'
+  // С 1.8.45 товар с техкартой всегда делается заранее: у него свой остаток,
+  // а сырьё списывает приход готового
+  const vypusk = true
   const tovarDlyaScheta = { recipe: zapolnennye.map((r) => ({ ingredientId: r.ingredientId, units: r.units })) }
   const sebes = composite ? compositeCost(tovarDlyaScheta, prodById) : 0
   const hvatit = composite ? compositeBuildable(tovarDlyaScheta, prodById) : 0
@@ -300,31 +302,12 @@ export default function RecipeEditor({ value, onChange, products, selfId = null,
         )}
       </div>
 
-      {/* ── Когда списывается сырьё (1.8.33) ── */}
-      {recipe.length > 0 && onMode && (
-        <div className="tk-rezhim" role="radiogroup" aria-label={t('Когда списывается сырьё')} data-testid="tk-rezhim">
-          <button
-            type="button"
-            role="radio"
-            aria-checked={!vypusk}
-            className={vypusk ? '' : 'active'}
-            onClick={() => onMode('sale')}
-            data-testid="tk-rezhim-sale"
-          >
-            <b>{t('Собирается при продаже')}</b>
-            <span>{t('Своего остатка нет — сырьё спишется в чеке')}</span>
-          </button>
-          <button
-            type="button"
-            role="radio"
-            aria-checked={vypusk}
-            className={vypusk ? 'active' : ''}
-            onClick={() => onMode('production')}
-            data-testid="tk-rezhim-prod"
-          >
-            <b>{t('Делается заранее')}</b>
-            <span>{t('Свой остаток есть — сырьё спишется из «Сырья» при приходе')}</span>
-          </button>
+      {/* ── Что будет с сырьём (1.8.45) ── */}
+      {/* Переключателя больше нет — осталась одна строка, чтобы человек видел,
+          когда именно уйдёт сырьё: иначе техкарта молча решает за него */}
+      {recipe.length > 0 && (
+        <div className="tk-kogda" data-testid="tk-kogda">
+          {t('Сырьё спишется из «Сырья», когда вы оприходуете готовое. У самого товара остаток обычный.')}
         </div>
       )}
 

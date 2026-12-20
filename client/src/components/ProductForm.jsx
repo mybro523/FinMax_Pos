@@ -12,7 +12,7 @@ import KameraKnopka from './KameraKnopka'
 import { useCategories, categoryNames, categoryOptions } from '../lib/categories'
 import { useProductTypes, typeNames, typeOptions, typeHasAnalogs } from '../lib/productTypes'
 import { generateEan13, isInternalBarcode } from '../lib/barcode'
-import { KG, gramsOfKg, isVesovoy, edinica, EDINICY, kgText } from '../lib/units'
+import { KG, gramsOfKg, isVesovoy, edinica, EDINICY, kgText, imyaUpak, packLabel, podpisUpak } from '../lib/units'
 import { recipeModeFor } from '../lib/recipe'
 import { repackAsk, repackNeeded, r2, vesUpp } from '../lib/vesUpak'
 import { priceFromMarkup, markupOf } from '../lib/pricing'
@@ -69,7 +69,8 @@ export const emptyProduct = {
   // Сырьё/состав (1.8.5). forSale: товар для продажи; recipe — строки состава
   // { ingredientId, units, qty } (units — базовые единицы, qty — число в поле формы).
   // recipeMode (1.8.33) — когда списывается сырьё: 'sale' в чеке, 'production' выпуском
-  forSale: true, recipe: [], recipeMode: 'sale',
+  // recipeMode с 1.8.45 всегда 'production' у товара с техкартой (recipeModeFor) — выбора нет
+  forSale: true, recipe: [], recipeMode: 'production',
 }
 
 // Помощники мешка — в lib/vesUpak.js (проверяются без окна); карточка отдаёт их дальше
@@ -110,7 +111,7 @@ export function productPayload(f, { normalizeBarcode = (v) => v } = {}) {
     forSale: f.forSale !== false,
     recipe,
     // Когда списывается сырьё (1.8.33)
-    recipeMode: recipeModeFor(recipe, f.recipeMode),
+    recipeMode: recipeModeFor(recipe),
     // Окно знает упаковку дробного товара (1.5.12): правку мешка сервер примет. Прежние окна
     // этого не знали — их правка мешок у товара не снимает (server/products, oldWindowPack)
     drobPack: true,
@@ -137,7 +138,9 @@ export function productPayload(f, { normalizeBarcode = (v) => v } = {}) {
       ...(composite ? { stock: 0, looseUnits: 0 } : {}),
     }
   }
-  const unit = edinica({ unit: f.unit, unitsPerPack: f.unitsPerPack })
+  // Единица — как её выбрали: у ячейки (1.8.45) это «ячейка». edinica отдала бы то, что
+  // ВНУТРИ упаковки («шт»), и товар молча потерял бы своё слово при сохранении
+  const unit = imyaUpak(f) || edinica({ unit: f.unit, unitsPerPack: f.unitsPerPack })
   // У штуки нет «штук внутри»: иначе одна штука продавалась бы частями
   const upp = unit === 'шт' && !(Number(f.unitsPerPack) > 1) ? 1 : Math.max(1, Number(f.unitsPerPack) || 1)
   // Своя цена за 1 шт (1.5.11): только у делимой упаковки; пусто или ноль — своей нет,
@@ -213,7 +216,14 @@ export default function ProductForm({ value, onChange, autoFocus = 'barcode', ar
     else onChange({ ...value, repack: 'keep', cost: String(value.cost0 ?? value.cost), price: String(value.price0 ?? value.price) })
   }
   const drob = isVesovoy(value)
+  // u — единица рядом с числом: у мешка это «кг», у ячейки «шт» (1.8.45). uSel — то, что
+  // выбрано в списке единиц: сам «мешок», сама «ячейка». upLab — как зовётся упаковка
   const u = edinica(value)
+  const uSel = imyaUpak(value) || u
+  const upLab = packLabel(value)
+  // В чём считают остаток и за что стоит цена: у дробного — его единица («кг»), у
+  // остальных — упаковка («уп», «рулон», «ячейка»). Штуки внутри подписываются отдельно
+  const edOst = drob ? u : upLab
   const analogIds = Array.isArray(value.analogIds) ? value.analogIds : []
 
   // Смена единицы. Переход между дробной и целой обнуляет остаток: прежнее число
@@ -250,7 +260,7 @@ export default function ProductForm({ value, onChange, autoFocus = 'barcode', ar
   const nameById = (id) => products.find((p) => p.id === id)?.name || t('удалённый товар')
   const showAnalogs = typeHasAnalogs(value.type, types) || analogIds.length > 0
   // У «штуки» нет штук внутри; у заведённого раньше товара с такими штуками поле остаётся
-  const showUpp = !drob && (u !== 'шт' || Number(value.unitsPerPack) > 1)
+  const showUpp = !drob && (uSel !== 'шт' || Number(value.unitsPerPack) > 1)
   // Весовой в мешке (1.5.12): сколько кг в мешке и цены — за мешок
   const vesKg = drob && vesUpp(value.vesUp) > KG ? vesUpp(value.vesUp) / KG : 0
   // Цена штуки (у мешка — килограмма) по расчёту — подсказкой в поле своей цены: «1,67»
@@ -258,14 +268,14 @@ export default function ProductForm({ value, onChange, autoFocus = 'barcode', ar
   const autoPiece = perPiece > 1 && Number(value.price) > 0
     ? String(Math.round((Number(value.price) / perPiece) * 100) / 100).replace('.', ',')
     : ''
-  // За что цены в карточке: «за 1 уп», «за 1 кг», у мешка — «за 1 уп (50 кг)»
-  const zaChto = vesKg ? `${t('за 1')} ${t('уп')} (${String(vesKg).replace('.', ',')} ${t(u)})` : `${t('за 1')} ${t(u)}`
-  // Остаток весового в мешках — подсказкой под полем: «= 2 уп + 10 кг»
+  // За что цены в карточке: «за 1 уп», «за 1 кг», у мешка — «за 1 мешок (100 кг)»
+  const zaChto = vesKg ? `${t('за 1')} ${t(upLab)} (${String(vesKg).replace('.', ',')} ${t(u)})` : `${t('за 1')} ${t(edOst)}`
+  // Остаток весового в мешках — подсказкой под полем: «= 2 мешок + 10 кг»
   const ostatokGr = drob ? gramsOfKg(value.stock) : 0
   const ostatokUp = vesKg && ostatokGr > 0
-    ? `= ${Math.floor(ostatokGr / vesUpp(value.vesUp))} ${t('уп')}${ostatokGr % vesUpp(value.vesUp) ? ` + ${kgText(ostatokGr % vesUpp(value.vesUp))} ${t(u)}` : ''}`
+    ? `= ${Math.floor(ostatokGr / vesUpp(value.vesUp))} ${t(upLab)}${ostatokGr % vesUpp(value.vesUp) ? ` + ${kgText(ostatokGr % vesUpp(value.vesUp))} ${t(u)}` : ''}`
     : ''
-  const unitKnown = EDINICY.some((x) => x.v === u)
+  const unitKnown = EDINICY.some((x) => x.v === uSel)
 
   return (
     <>
@@ -339,17 +349,23 @@ export default function ProductForm({ value, onChange, autoFocus = 'barcode', ar
         </div>
         <div className="field" style={{ flex: 1 }} data-tour="pf.unit">
           <label htmlFor="pf-unit">{t('Единица измерения')}</label>
-          <select id="pf-unit" value={u} onChange={(e) => pickUnit(e.target.value)}>
+          <select id="pf-unit" value={uSel} onChange={(e) => pickUnit(e.target.value)}>
             {/* Единица, которой больше нет в выборе (у товара, заведённого раньше), —
                 остаётся у этого товара, пока её не сменят */}
-            {!unitKnown && <option value={u}>{t(u)}</option>}
+            {!unitKnown && <option value={uSel}>{t(uSel)}</option>}
             {EDINICY.map((x) => (
               <option key={x.v} value={x.v}>
                 {t(x.v) === t(x.name) ? t(x.v) : `${t(x.v)} — ${t(x.name)}`}{x.drob ? ` (${t('дробно')})` : ''}
               </option>
             ))}
           </select>
-          {drob && (
+          {imyaUpak(value) ? (
+            <div className="tag-cat">
+              {uSel === 'мешок'
+                ? t('Внутри мешка килограммы: ниже впишите, сколько их в одном мешке.')
+                : t('Внутри ячейки штуки: ниже впишите, сколько их в одной ячейке (яиц — 30).')}
+            </div>
+          ) : drob && (
             <div className="tag-cat">
               {u === 'кг'
                 ? t('Вес с точностью до грамма. Код на весах впишите в поле штрихкода.')
@@ -433,14 +449,14 @@ export default function ProductForm({ value, onChange, autoFocus = 'barcode', ar
         {/* В приходе «Остаток» — это сколько пришло: число уходит в строку прихода, а
             товар заводится с нулём, иначе он посчитался бы дважды */}
         <div className="field" style={{ flex: 1 }} data-tour="pf.stock">
-          <label>{t(stockLabel)} ({t(u)})</label>
+          <label>{t(stockLabel)} ({t(edOst)})</label>
           <NumberInput integer={!drob} value={value.stock} onChange={(e) => set('stock', e.target.value)} placeholder={drob ? '12.5' : ''} />
           {/* Подсказка под полем, а не в подписи: поля «Остаток» и «Мин. остаток» на одной линии */}
           {arrival ? <span className="pf-hint">{t('встанет в строку прихода')}</span> : ostatokUp && <span className="pf-hint">{ostatokUp}</span>}
         </div>
         <div className="field" style={{ flex: 1 }} data-tour="pf.stock">
           {/* У мешков минимум считается мешками, как упаковки штучного */}
-          <label>{t('Мин. остаток')} ({vesKg ? t('уп') : t(u)})</label>
+          <label>{t('Мин. остаток')} ({vesKg ? t(upLab) : t(edOst)})</label>
           <NumberInput integer value={value.minStock} onChange={(e) => set('minStock', e.target.value)} />
         </div>
       </div>
@@ -448,7 +464,7 @@ export default function ProductForm({ value, onChange, autoFocus = 'barcode', ar
       {showUpp && (
         <div className="row">
           <div className="field" style={{ flex: 1 }} data-tour="pf.upp">
-            <label>{u === 'уп' ? t('Штук в упаковке') : t('Штук внутри')} <span className="tag-cat">· {t('для продажи поштучно')}</span></label>
+            <label>{podpisUpak(value, t)} <span className="tag-cat">· {t('для продажи поштучно')}</span></label>
             <NumberInput
               integer
               value={value.unitsPerPack}
@@ -489,7 +505,7 @@ export default function ProductForm({ value, onChange, autoFocus = 'barcode', ar
       {drob && (
         <div className="row">
           <div className="field" style={{ flex: 1 }} data-tour="pf.vesup">
-            <label htmlFor="pf-vesup">{t('В упаковке')}, {t(u)} <span className="tag-cat">· {t('мешок, канистра')}</span></label>
+            <label htmlFor="pf-vesup">{podpisUpak(value, t)}{imyaUpak(value) ? '' : <span className="tag-cat"> · {t('мешок, канистра')}</span>}</label>
             <NumberInput id="pf-vesup" value={value.vesUp ?? ''} onChange={(e) => setVesUp(e.target.value)} placeholder="—" />
             <span className="pf-hint">{vesKg ? t('цены — за упаковку') : t('пусто — продаётся только на вес')}</span>
           </div>
@@ -508,7 +524,7 @@ export default function ProductForm({ value, onChange, autoFocus = 'barcode', ar
       {/* Мешок сменили у товара с ценами или остатком: за что были прежние цены (1.5.12) */}
       {repackAsk(value) && (() => {
         const ask = repackAsk(value)
-        const pack = (g) => (g > KG ? `${t('уп')} ${kgText(g)} ${t(u)}` : `1 ${t(u)}`)
+        const pack = (g) => (g > KG ? `${t(upLab)} ${kgText(g)} ${t(u)}` : `1 ${t(u)}`)
         return (
           <div className={'note pf-repack' + (repackNeeded(value) ? ' warn' : ' info')} data-tour="pf.repack" role="radiogroup" aria-label={t('Прежние цены')}>
             <div>
@@ -572,8 +588,6 @@ export default function ProductForm({ value, onChange, autoFocus = 'barcode', ar
           selfId={value.id}
           unit={u}
           price={value.price}
-          mode={value.recipeMode}
-          onMode={(m) => set('recipeMode', m)}
         />
       )}
 

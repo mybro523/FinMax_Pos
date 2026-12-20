@@ -19,7 +19,7 @@ import { soloMessage } from '../lib/aktivaciya'
 import { isVesovoy, kgText, KG, gramsOfKg, edinica, isKg,
   uppOf, isDivisible as isDiv, lineUnits, lineGross, lineNet, pricePerPiece,
   expiredUnits, hasExpired, stockUnits,
-  fitLine, pieceUnits, packPieces, packLabel,
+  fitLine, pieceUnits, packPieces, packLabel, edDrobnaya,
 } from '../lib/units'
 
 // Весовой товар: на вес (одно поле «кг») или в мешке (1.5.12) — «Упаковок» и «кг», как штучный
@@ -1092,12 +1092,15 @@ export default function Pos() {
       if (i.qty) dobavit(packLabel(i), i.qty)
       if (i.pieces) dobavit(edinica(i), i.pieces)
     } else {
-      if (i.qty) dobavit(edinica(i), i.qty)
+      // Упаковку зовём её именем: ячейка яиц (1.8.45) — «2 ячейка», а не «2 шт»
+      if (i.qty) dobavit(packLabel(i), i.qty)
       if (i.pieces) dobavit('шт', i.pieces)
     }
   }
   const countText = [...poEdinicam]
-    .map(([u, n]) => (isVesovoy({ unit: u }) ? `${kgText(n)} ${t(u)}` : `${n} ${t(u)}`))
+    // Дробно пишется только то, что СЧИТАЮТ дробно — килограммы, литры. Мешков и ячеек
+    // в чеке целое число, и isVesovoy тут не годится: мешок он считает дробным (1.8.45)
+    .map(([u, n]) => (edDrobnaya(u) ? `${kgText(n)} ${t(u)}` : `${n} ${t(u)}`))
     .join(' + ') || `0 ${t('шт')}`
   // Сдача считается только для наличных: картой и в долг «получено» не бывает.
   // Доллары в сдачу не мешаются (1.8.37): за них платят отдельно, своей оплатой

@@ -12,7 +12,7 @@
 // мешок. Сколько в упаковке, можно поменять прямо в приходе (поле «Кол-во в упаковке»):
 // строка помнит, с какой упаковкой товар пришёл (upp0), и при проведении карточка получает
 // новую (packChanged). У штучного так же: пачка была 20 шт, стала 24
-import { uppOf, isDivisible, isVesovoy, edinica, gramsOfKg, kgText, stockUnits, KG } from './units.js'
+import { uppOf, isDivisible, isVesovoy, edinica, imyaUpak, gramsOfKg, kgText, stockUnits, KG } from './units.js'
 
 // Число из поля: пусто и мусор — ноль, запятая — как точка
 export const num = (v) => {
@@ -87,6 +87,10 @@ export function lineFromProduct(p, { disc = '' } = {}) {
     barcode: p.barcode || '',
     category: p.category || '',
     unit: edinica(p),
+    // Как зовётся упаковка (1.8.45): «мешок», «ячейка» — или пусто, и тогда это «уп».
+    // В unit лежит то, что ВНУТРИ упаковки («кг», «шт»), а имя упаковки хранится отдельно:
+    // иначе строка прихода звала бы мешок муки безликим «2 уп»
+    upak: imyaUpak(p),
     // Штук в упаковке (у весового — граммов: без мешка 1000, мешок 50 кг — 50 000): по нему
     // uppOf(строки). upp0 — какой упаковка была в карточке: другая — её поменяли в приходе
     unitsPerPack: uppOf(p),
@@ -184,8 +188,9 @@ export function qtyText(l, t = (s) => s) {
   if (l.ves && !l.div) return `${kgText(gramsOfKg(l.qty))} ${t(l.unit)}`
   const units = lineUnits(l)
   const upp = uppOf(l)
-  // Упаковка — «уп» (у весового «кг» — это уже его штука), отдельные — «шт» или «кг»
-  const uL = l.ves ? 'уп' : l.unit
+  // Упаковка — её имя («мешок», «ячейка»), иначе «уп» (у весового «кг» — это уже его
+  // штука); отдельные — «шт» или «кг»
+  const uL = l.upak || (l.ves ? 'уп' : l.unit)
   if (!l.div) return `${Math.trunc(units / upp)} ${t(uL)}`
   const packs = Math.trunc(units / upp)
   const pieces = units % upp

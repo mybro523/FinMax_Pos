@@ -62,15 +62,13 @@ test('касса: выпущенного нет на полке — продат
   assert.equal(availUnitsOf({ ...tortVypusk, stock: 0, looseUnits: 0 }, byId), 0)
 })
 
-test('карточка товара: режим уходит на сервер и снимается вместе с техкартой', () => {
-  assert.equal(recipeModeFor(recipe, 'production'), 'production')
-  assert.equal(recipeModeFor(recipe, 'sale'), 'sale')
-  // Режим не задан (товар прежних версий) — «собирается при продаже», как было
-  assert.equal(recipeModeFor(recipe, undefined), 'sale')
-  // Техкарту убрали, а переключатель в форме остался на «выпуском»: товар не должен
-  // остаться выпускаемым — иначе он попал бы в список «что выпускаем» без состава
+test('карточка товара: есть состав — делается заранее, нет состава — обычный товар', () => {
+  // 1.8.45: выбора режима больше нет. Есть техкарта — товар делается заранее, и что бы
+  // ни прислало окно прежней версии, режим считается по составу, а не по присланному
+  assert.equal(recipeModeFor(recipe), 'production')
+  assert.equal(recipeModeFor(recipe, 'sale'), 'production')
+  assert.equal(recipeModeFor(recipe, undefined), 'production')
+  // Техкарту убрали — товар не должен остаться выпускаемым: выпускать нечего
   assert.equal(recipeModeFor([], 'production'), 'sale')
   assert.equal(recipeModeFor(null, 'production'), 'sale')
-  // Мусор вместо режима — тоже «при продаже»: выпуск включается только явно
-  assert.equal(recipeModeFor(recipe, 'выпуском'), 'sale')
 })

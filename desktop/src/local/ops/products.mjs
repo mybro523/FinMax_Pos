@@ -113,8 +113,9 @@ function readFields(raw) {
   }
   // Сырьё (1.8.5): не для продажи
   if (dto.forSale !== undefined) out.forSale = dto.forSale !== false
-  // Когда списывается сырьё (1.8.33): других значений не бывает
-  if (dto.recipeMode !== undefined) out.recipeMode = dto.recipeMode === 'production' ? 'production' : 'sale'
+  // Когда списывается сырьё: с 1.8.45 присланному значению НЕ верим — режим
+  // выводится из самой техкарты (writeRecipe). Окно прежней версии всё ещё присылает
+  // 'sale', и товар собирался бы в чеке вместо того, чтобы делаться заранее
   // Состав (1.8.5): [{ ingredientId, units }] — чистые строки, без повторов и нулей
   let recipe
   if (dto.recipe !== undefined) {
@@ -162,6 +163,9 @@ function recipeChanged(before, after) {
 function writeRecipe(db, productId, recipe) {
   q(db, 'DELETE FROM recipe WHERE productId = ?').run(productId)
   ;(recipe || []).forEach((r, i) => q(db, 'INSERT OR REPLACE INTO recipe (productId, ingredientId, units, ord) VALUES (?, ?, ?, ?)').run(productId, r.ingredientId, r.units, i))
+  // Режим — из самой техкарты (1.8.45), точно как у сервера в saveRecipe: есть состав —
+  // делается заранее, нет состава — выпускать нечего. Выбора больше нет
+  q(db, 'UPDATE products SET recipeMode = ? WHERE id = ?').run((recipe || []).length ? 'production' : 'sale', productId)
 }
 
 // ── Завести товар ──
@@ -206,7 +210,8 @@ export function createProduct(ctx, raw, opts) {
       image: f.image ?? '',
       // Сырьё (1.8.5): по умолчанию товар для продажи
       forSale: f.forSale === false ? 0 : 1,
-      recipeMode: f.recipeMode === 'production' ? 'production' : 'sale',
+      // Есть техкарта — делается заранее (1.8.45), выбора нет
+      recipeMode: (recipe || []).length ? 'production' : 'sale',
       createdAt: at,
       sCostC: costC,
       costC,
@@ -242,7 +247,7 @@ export function createProduct(ctx, raw, opts) {
           image: row.image,
           // Сырьё/состав (1.8.5): сервер заведёт товар с теми же сырьём и составом
           forSale: f.forSale !== false,
-          recipeMode: f.recipeMode === 'production' ? 'production' : 'sale',
+          recipeMode: (recipe || []).length ? 'production' : 'sale',
           recipe: recipe ?? [],
           stock: Math.floor(units / upp),
           looseUnits: units % upp,

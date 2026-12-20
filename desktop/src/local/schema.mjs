@@ -570,6 +570,19 @@ export const PHARMACY_SCHEMA = [
     WHERE p.forSale = 0;
   DELETE FROM sklad_batches WHERE productId IN (SELECT id FROM products WHERE forSale = 0);
   `,
+  // ── Техкарта всегда «делается заранее» (версия 1.8.45) ──
+  // Выбора «собирается при продаже / делается заранее» больше нет (решение владельца
+  // 20.12.2026). Товар с техкартой всегда делается заранее: сырьё списывает приход готового,
+  // а у самого товара обычный остаток. Такая же миграция есть на сервере
+  // (prisma/migrations/20261220_tehkarta_vsegda_zaranee) — здесь она нужна для кассы
+  // без связи: без неё она продолжала бы списывать состав в чеке.
+  // Оба направления: есть состав — 'production', нет состава — 'sale' (выпускать нечего)
+  `
+  UPDATE products SET recipeMode = 'production'
+   WHERE recipeMode <> 'production' AND EXISTS (SELECT 1 FROM recipe r WHERE r.productId = products.id);
+  UPDATE products SET recipeMode = 'sale'
+   WHERE recipeMode = 'production' AND NOT EXISTS (SELECT 1 FROM recipe r WHERE r.productId = products.id);
+  `,
 ]
 
 // ── Общая база программы ──

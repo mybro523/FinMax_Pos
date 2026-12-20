@@ -25,7 +25,7 @@ import Lightbox from '../components/Lightbox'
 import ExportPechat, { PrintSheet } from '../components/ExportPechat'
 import { skachatXlsx } from '../lib/excel'
 import { editPatch, stockAtOpen } from '../lib/productEdit'
-import { edinica, isVesovoy, stockUnits, stockValue } from '../lib/units'
+import { cenaZa, isVesovoy, stockUnits, stockValue } from '../lib/units'
 import { isSaleComposite, madeAhead, compositeBuildable, recipeQtyText } from '../lib/recipe'
 
 // Печать этикеток нужна редко — грузим по требованию, чтобы не утяжелять страницу
@@ -260,7 +260,7 @@ export default function Products({ raw = false }) {
           barcode: p.barcode || '',
           category: p.category || '—',
           type: p.type || '—',
-          unit: edinica(p),
+          unit: cenaZa(p),
           price: Number(p.price) || 0,
           // Цена в долларах (1.8.37): у обычного товара пусто — столбец не путает
           priceUsd: tovarVUsd(p) ? Number(p.priceUsd) : '',

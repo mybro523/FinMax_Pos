@@ -18,7 +18,7 @@ import { useT, translate as tr } from '../../lib/i18n'
 import KameraKnopka from '../../components/KameraKnopka'
 import { normalizeScan, canonBarcode } from '../../lib/scan'
 import { beepOk, beepError } from '../../lib/sound'
-import { isVesovoy, EDINICY, uppOf, gramsOfKg, unitsText, edinica, stockUnits } from '../../lib/units'
+import { isVesovoy, EDINICY, uppOf, gramsOfKg, unitsText, edinica, stockUnits, imyaUpak, podpisUpak } from '../../lib/units'
 import { isComposite, madeAhead, recipeModeFor, recipeQtyText } from '../../lib/recipe'
 import { AddCategoryBtn } from '../../components/CategorySelect'
 import { generateEan13, isInternalBarcode } from '../../lib/barcode'
@@ -144,18 +144,20 @@ export default function NewArrival({ products, suppliers, onSaved, raw = false, 
   // Торт делают сами: цену поставщика у него не спрашиваем — себестоимость считается по
   // снятому сырью, а в сумму накладной такая строка не идёт вовсе (1.8.36)
   const svoyTovar = rawOn && !raw && !!tovarSTehkartoy && madeAhead(tovarSTehkartoy)
-  // То же самое у нового товара: в форме заполнили техкарту и выбрали «делается заранее»
+  // То же самое у нового товара: в форме заполнили техкарту (1.8.45 — выбора режима
+  // больше нет, товар с составом всегда делается заранее)
   const svoyNovForm =
-    nov && rawOn && !raw && form.recipeMode === 'production' && (Array.isArray(form.recipe) ? form.recipe : []).some((r) => Number(r.units) > 0)
+    nov && rawOn && !raw && (Array.isArray(form.recipe) ? form.recipe : []).some((r) => Number(r.units) > 0)
   // Цена поставщика такому товару не нужна — она считается по снятому сырью
   const cenaPoSyriu = svoyTovar || svoyNovForm
   const canRaw = nov ? can('products.create') : !!rawProd && can('products.edit')
-  // Новый товар с составом — составной (1.8.10): своего остатка/закупки у него нет,
-  // поэтому поля про количество, цену поставщика, скидку, срок и упаковку не нужны
-  // Собираемый в чеке новый составной товар: ни остатка, ни закупки у него нет — поля прячем.
-  // У того, который делают заранее (1.8.36), остаток свой — количество спросить надо
-  const novComposite =
-    nov && rawOn && !raw && form.recipeMode !== 'production' && (Array.isArray(form.recipe) ? form.recipe : []).some((r) => Number(r.units) > 0)
+  // ── Новый товар с составом (1.8.10 → 1.8.45) ──
+  // Раньше такой товар мог «собираться при продаже»: своего остатка у него не было, и
+  // поля про количество, цену поставщика, скидку, срок и упаковку прятались. Выбора
+  // режима больше нет — товар с составом ВСЕГДА делается заранее (1.8.45), остаток у него
+  // свой, и прятать нечего. Признак остаётся одним местом в коде: вернётся выбор —
+  // вернётся и смысл, а разметка ниже менять не придётся
+  const novComposite = false
   const novLine = nov
     ? {
         ...lineFromProduct({ id: null, name: String(form.q || '').trim(), barcode: String(form.code || '').trim(), category: form.novCat || '', unit: novUnit, unitsPerPack: novUpp }),
@@ -201,7 +203,7 @@ export default function NewArrival({ products, suppliers, onSaved, raw = false, 
     // Цена продажи в долларах: у долларового товара — его собственная, у остальных —
     // прежняя сомониевая по курсу (её тут же и поправят)
     const priceUsd = !vU ? '' : l.priceUsd0 !== null ? String(l.priceUsd0) : kurs > 0 ? String(tjsToUsd(l.price, st.rate)) : ''
-    setForm({ productId: p.id, code: p.barcode || '', q: p.name, qty: l.qty, pieces: '', base: l.base, usd, disc, price: l.price, price0: l.price0, piece: l.piece, piece0: l.piece0, mk: null, expiryDate: '', editKey: '', nov: false, pack: null, qtyTouched: false, packScale: null, recipe: [], recipeMode: 'sale', cur, priceUsd, priceUsd0: l.priceUsd0 })
+    setForm({ productId: p.id, code: p.barcode || '', q: p.name, qty: l.qty, pieces: '', base: l.base, usd, disc, price: l.price, price0: l.price0, piece: l.piece, piece0: l.piece0, mk: null, expiryDate: '', editKey: '', nov: false, pack: null, qtyTouched: false, packScale: null, recipe: [], cur, priceUsd, priceUsd0: l.priceUsd0 })
     beepOk()
     setFocusQty((n) => n + 1)
   }
@@ -355,6 +357,13 @@ export default function NewArrival({ products, suppliers, onSaved, raw = false, 
   // «Штук в упаковке» есть у упаковки и рулона, у дробных единиц (кг, л…) — кг в мешке
   // (1.5.12); у штуки — нет
   const novUppEditable = nov && novUnit !== 'шт'
+  // ── Подпись поля упаковки (1.8.45) ──
+  // У мешка и ячейки поле зовётся прямо: «Килограммов в мешке», «Штук в ячейке» — так
+  // владелец сразу видит, что вписывать. У остальных единиц — как было, одним словом на
+  // все: «Кол-во в упаковке». Единицу берём сырую: у нового товара из формы, у товара из
+  // базы — из карточки (в строке прихода она уже переведена во внутреннюю — «кг»)
+  const edUpak = nov ? novUnit : rawProd?.unit
+  const podpisPack = imyaUpak({ unit: edUpak }) ? podpisUpak({ unit: edUpak }, t) : t('Кол-во в упаковке')
   function setMarkup(v) {
     const p = priceFromMarkup(cost, v)
     // Наценку вписали у долларовой строки (1.8.37): считается она от сомони (закупка и
@@ -429,7 +438,7 @@ export default function NewArrival({ products, suppliers, onSaved, raw = false, 
     // Товар, который делают заранее (1.8.36), идёт в накладную строкой, как обычный:
     // сырьё по техкарте спишется при проведении прихода. Цена поставщика ему не нужна —
     // проверяем только количество. Собираемый в чеке в накладную не идёт: остатка у него нет
-    const svoyNov = composite && form.recipeMode === 'production'
+    const svoyNov = composite
     if (!composite || svoyNov) {
       const problem = lineProblem(svoyNov ? { ...draft, base: '0', disc: '' } : draft)
       if (problem) return toast(`«${name}»: ${tr(problem)}`, 'err')
@@ -465,8 +474,8 @@ export default function NewArrival({ products, suppliers, onSaved, raw = false, 
       analogIds: Array.isArray(form.novAnalogs) ? form.novAnalogs : [],
       // Состав: productPayload сам сделает товар составным и обнулит остаток
       recipe,
-      // Когда списывается сырьё (1.8.33): в чеке или заранее, выпуском продукции
-      recipeMode: form.recipeMode === 'production' ? 'production' : 'sale',
+      // Состав есть — товар делается заранее (1.8.45): режим считается по составу
+      recipeMode: recipeModeFor(recipe),
       // Сырьё — не для продажи (1.8.8): скрыт из кассы (только при включённом модуле)
       forSale: rawOn && (raw || form.novRaw) ? false : true,
     }
@@ -724,7 +733,7 @@ export default function NewArrival({ products, suppliers, onSaved, raw = false, 
                       <NumberInput ref={qtyRef} integer={!(draft?.ves && !draft?.div)} value={form.qty} onChange={numField('qty')} onKeyDown={onEnter} disabled={!draft} aria-label={t('Количество')} />
                       {/* Товар не выбран — «шт»: новые товары и товары по одной штуке теперь в штуках
                           (17.11.2026, просьба владельца), «уп» тут вводило в заблуждение */}
-                      <span>{draft ? t(draft.ves && draft.div ? 'уп' : draft.unit) : t('шт')}</span>
+                      <span>{draft ? t(draft.upak || (draft.ves && draft.div ? 'уп' : draft.unit)) : t('шт')}</span>
                     </label>
                     {draft?.div && (
                       <label className="prh-unit">
@@ -835,7 +844,7 @@ export default function NewArrival({ products, suppliers, onSaved, raw = false, 
                 {/* У составного товара упаковка/остаток не нужны (1.8.10) */}
                 {!novComposite && (
                 <div className="prh-f" data-tour="af.pack">
-                  <label htmlFor={nov ? 'prh-nov-upp' : 'prh-pack'}>{t('Кол-во в упаковке')}</label>
+                  <label htmlFor={nov ? 'prh-nov-upp' : 'prh-pack'}>{podpisPack}</label>
                   <div className="prh-ctl">
                     {nov ? (
                       <>
@@ -850,7 +859,7 @@ export default function NewArrival({ products, suppliers, onSaved, raw = false, 
                           onFocus={packFocus}
                           onBlur={packBlur}
                           onKeyDown={packEnter}
-                          aria-label={isVesovoy({ unit: novUnit }) ? `${t('В упаковке')}, ${t(novUnit)}` : t('Штук в упаковке')}
+                          aria-label={podpisUpak({ unit: novUnit }, t)}
                         />
                         <select
                           id="prh-nov-unit"
@@ -882,7 +891,7 @@ export default function NewArrival({ products, suppliers, onSaved, raw = false, 
                             onFocus={packFocus}
                             onBlur={packBlur}
                             onKeyDown={packEnter}
-                            aria-label={draft?.ves ? `${t('В упаковке')}, ${t(draft.unit)}` : t('Штук в упаковке')}
+                            aria-label={podpisUpak({ unit: edUpak || draft?.unit }, t)}
                             title={draft?.ves ? t('Мешок, канистра: сколько в упаковке. Пусто — продаётся только на вес') : t('Штук в упаковке')}
                           />
                           <span>{draft?.ves ? t(draft.unit) : t('шт')}</span>
@@ -898,7 +907,8 @@ export default function NewArrival({ products, suppliers, onSaved, raw = false, 
                 {/* Упаковку сменили у товара с ценами: за что были прежние цены (1.5.12) */}
                 {draft && packAsk(draft) && (() => {
                   const ask = packAsk(draft)
-                  const pack = (u) => (draft.ves ? (u > 1000 ? `${t('уп')} ${packField(u, true).replace('.', ',')} ${t(draft.unit)}` : `1 ${t(draft.unit)}`) : `${t('уп')} ${u} ${t('шт')}`)
+                  const upL = t(draft.upak || 'уп')
+                  const pack = (u) => (draft.ves ? (u > 1000 ? `${upL} ${packField(u, true).replace('.', ',')} ${t(draft.unit)}` : `1 ${t(draft.unit)}`) : `${upL} ${u} ${t('шт')}`)
                   return (
                     <div className={'prh-f prh-repack' + (draft.packScale ? '' : ' req')} data-tour="af.repack" role="radiogroup" aria-label={t('Прежние цены')}>
                       <label>{t('Прежние цены')}</label>
@@ -1059,21 +1069,21 @@ export default function NewArrival({ products, suppliers, onSaved, raw = false, 
               </label>
             )}
 
-            {/* Состав нового товара (1.8.7): задашь состав — товар составной, остаток ему
-                не начисляется (списывается сырьё при продаже). Модуль «Сырьё и состав» (1.8.11) */}
+            {/* Состав нового товара (1.8.7): задашь состав — товар делается заранее
+                (1.8.45), и его же приход спишет сырьё. Модуль «Сырьё и состав» (1.8.11) */}
             {/* vseTovary, а не products: на этой вкладке в products лежат только товары для
                 продажи, и сырьё — то, ради чего техкарта и нужна — в списке не нашлось бы */}
             {nov && rawOn && !raw && (
               <div className="prh-nov-recipe" style={{ marginTop: 10, paddingTop: 10, borderTop: '1px solid var(--border)' }}>
+                {/* Техкарта считается на ОДНУ штуку товара, а не на упаковку: у ячейки
+                    яиц (1.8.45) это «из чего делается 1 шт», а не «1 ячейка» */}
                 <RecipeEditor
                   value={form.recipe || []}
                   onChange={(r) => setForm({ recipe: r })}
                   products={vseTovary}
                   selfId={null}
-                  unit={novUnit}
+                  unit={edinica({ unit: novUnit })}
                   price={form.price}
-                  mode={form.recipeMode}
-                  onMode={(m) => setForm({ recipeMode: m })}
                 />
               </div>
             )}
@@ -1158,7 +1168,6 @@ function TehkartaBlok({ tovar, units, products, toast }) {
   function otkryt() {
     setOkno({
       recipe: stroki.map((r) => ({ ingredientId: r.ingredientId, units: r.units, qty: recipeQtyText(byId.get(r.ingredientId), r.units) })),
-      mode: vypusk ? 'production' : 'sale',
     })
   }
 
@@ -1166,7 +1175,7 @@ function TehkartaBlok({ tovar, units, products, toast }) {
     const recipe = (okno.recipe || []).filter((r) => Number(r.units) > 0).map((r) => ({ ingredientId: r.ingredientId, units: r.units }))
     setSohranyaem(true)
     try {
-      await db.update('products', tovar.id, { recipe, recipeMode: recipeModeFor(recipe, okno.mode) })
+      await db.update('products', tovar.id, { recipe, recipeMode: recipeModeFor(recipe) })
       setOkno(null)
       toast(`${tr('Техкарта сохранена')}: ${tovar.name}`)
     } catch (e) {
@@ -1230,8 +1239,6 @@ function TehkartaBlok({ tovar, units, products, toast }) {
             selfId={tovar.id}
             unit={edinica(tovar)}
             price={tovar.price}
-            mode={okno.mode}
-            onMode={(m) => setOkno((x) => ({ ...x, mode: m }))}
           />
           <div className="prh-add-actions">
             <button type="button" className="btn ghost" onClick={() => setOkno(null)}>{t('Отмена')}</button>

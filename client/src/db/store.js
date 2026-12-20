@@ -8,7 +8,7 @@ import { useEffect, useSyncExternalStore } from 'react'
 import { api } from './api.js'
 import { dayKey } from '../lib/time.js'
 import { blockUpdate } from '../lib/version.js'
-import { edinica, isDivisible, isVesovoy, stockUnits, unitsText } from '../lib/units.js'
+import { isDivisible, isVesovoy, packLabel, stockUnits, unitsText } from '../lib/units.js'
 import { translate } from '../lib/i18n.js'
 import { OFFLINE_KEYS, activeItems, applyOverlay, connectStore, kickOffline, startOffline, stripOverlay } from '../lib/offlineSales.js'
 import { poImeni, slitTovary } from './tovary.js'
@@ -729,7 +729,9 @@ export function stockText(p) {
   // (1.5.12) — как штучный: «2 уп + 10 кг»
   // Подписи — на языке интерфейса (17.11.2026: по-таджикски в карточках оставалось русское «шт»)
   if (isVesovoy(p)) return unitsText(stockUnits(p), p, translate)
-  const unit = translate(edinica(p))
+  // Имя упаковки, а не единицы внутри неё: ячейка яиц (1.8.45) — «2 ячейка + 7 шт», и
+  // «шт» остаётся только у штук внутри. До 1.8.45 выходило «2 шт + 7 шт»
+  const unit = translate(packLabel(p))
   const packs = Number(p?.stock) || 0
   if (!isDivisible(p)) return `${packs} ${unit}`
   const loose = Number(p?.looseUnits) || 0
