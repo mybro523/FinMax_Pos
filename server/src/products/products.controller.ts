@@ -2,6 +2,7 @@ import { Body, Controller, Delete, ForbiddenException, Get, Param, Patch, Post, 
 import { ProductsService } from './products.service'
 import { CurrentUser, Modul, Perm } from '../auth/decorators'
 import { hasPerm } from '../auth/permissions'
+import { offPerms } from '../common/moduli'
 import { PeriodQuery } from '../common/period'
 import { CreateProductDto, MergeProductDto, UpdateProductDto } from './dto'
 
@@ -47,8 +48,8 @@ export class ProductsController {
 
   @Post()
   @Perm('products.create')
-  create(@Body() dto: CreateProductDto, @CurrentUser() u: any) {
-    this.mozhnoTehkartu(dto, u)
+  async create(@Body() dto: CreateProductDto, @CurrentUser() u: any) {
+    await this.mozhnoTehkartu(dto, u)
     return this.products.create(dto)
   }
 
@@ -62,16 +63,34 @@ export class ProductsController {
 
   @Patch(':id')
   @Perm('products.edit')
-  update(@Param('id') id: string, @Body() dto: UpdateProductDto, @CurrentUser() u: any) {
-    this.mozhnoTehkartu(dto, u)
+  async update(@Param('id') id: string, @Body() dto: UpdateProductDto, @CurrentUser() u: any) {
+    await this.mozhnoTehkartu(dto, u, id)
     return this.products.update(id, dto, u?.tenantUserId)
   }
 
+  // ── Кто меняет техкарту (1.8.48, поправлено в 1.8.49) ──
   // Состав и то, когда списывается сырьё, меняет только тот, у кого есть право на техкарту.
-  // Остальные поля карточки он при этом правит как и раньше — отказ только на техкарту
-  private mozhnoTehkartu(dto: { recipe?: unknown; recipeMode?: unknown }, u: any) {
-    const trogaet = dto?.recipe !== undefined || dto?.recipeMode !== undefined
-    if (trogaet && !hasPerm(u, 'raw.recipe')) throw new ForbiddenException('Нет права менять техкарту товара')
+  // Но КАЖДАЯ карточка товара — и заведение товара прямо в приходе — присылает recipe и
+  // recipeMode ВСЕГДА, даже пустыми: это «техкарты нет», а не её правка. Спрашивать за это
+  // право нельзя, иначе отказ получает и владелец магазина, у которого «Сырьё и состав»
+  // выключено (права выключенного модуля нет ни у кого, даже у него), и кассир, который
+  // просто заводит обычный товар. Поэтому отказ — только за НАСТОЯЩЕЕ изменение: сравниваем
+  // присланное с тем, что у товара записано сейчас
+  private async mozhnoTehkartu(dto: { recipe?: unknown; recipeMode?: unknown }, u: any, id?: string) {
+    if (dto?.recipe === undefined && dto?.recipeMode === undefined) return
+    // Модуль выключен — техкарты у магазина нет вовсе, и права на неё тоже
+    if (offPerms(u?.modulesOff).has('raw.recipe')) return
+    if (hasPerm(u, 'raw.recipe')) return
+    const prislali = (Array.isArray(dto?.recipe) ? (dto.recipe as any[]) : [])
+      .filter((r) => Number(r?.units) > 0)
+      .map((r) => `${r.ingredientId}:${Number(r.units)}`)
+      .sort()
+    // Нового товара ещё нет: сравнивать не с чем — пустая техкарта проходит, заданная нет
+    const bylo = id ? await this.products.tehkartaSeychas(id) : { mode: '', keys: [] as string[] }
+    const sostav = prislali.join('|') !== bylo.keys.join('|')
+    // Режим («собирается в чеке» или «делается заранее») значит что-то только при техкарте
+    const rezhim = dto?.recipeMode !== undefined && bylo.keys.length > 0 && String(dto.recipeMode) !== bylo.mode
+    if (sostav || rezhim) throw new ForbiddenException('Нет права менять техкарту товара')
   }
 
   @Delete(':id')

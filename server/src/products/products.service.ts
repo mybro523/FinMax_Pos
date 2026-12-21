@@ -437,6 +437,20 @@ export class ProductsService {
     return merged
   }
 
+  // Что записано в техкарте товара сейчас: из чего и когда списывается сырьё.
+  // Нужно проверке прав (products.controller): отказ — только за настоящее изменение,
+  // а не за то, что окно прислало техкарту такой же, какой она была
+  async tehkartaSeychas(id: string) {
+    const p = await this.prisma.product.findUnique({
+      where: { id },
+      select: { recipeMode: true, recipe: { select: { ingredientId: true, units: true } } },
+    })
+    return {
+      mode: p?.recipeMode || '',
+      keys: (p?.recipe || []).map((r) => `${r.ingredientId}:${Number(r.units)}`).sort(),
+    }
+  }
+
   private async ensure(id: string) {
     const p = await this.prisma.product.findUnique({ where: { id } })
     if (!p) throw new NotFoundException('Товар не найден')
