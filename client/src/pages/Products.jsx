@@ -23,9 +23,10 @@ import ProductForm, { productPayload, vesUpText, repackNeeded } from '../compone
 import { tovarVUsd, dollary } from '../lib/valyuta'
 import Lightbox from '../components/Lightbox'
 import ExportPechat, { PrintSheet } from '../components/ExportPechat'
+import VesyKnopka from '../components/VesyKnopka'
 import { skachatXlsx } from '../lib/excel'
 import { editPatch, stockAtOpen } from '../lib/productEdit'
-import { cenaZa, isVesovoy, stockUnits, stockValue } from '../lib/units'
+import { cenaZa, isKg, isVesovoy, stockUnits, stockValue } from '../lib/units'
 import { isSaleComposite, madeAhead, compositeBuildable, recipeQtyText } from '../lib/recipe'
 
 // Печать этикеток нужна редко — грузим по требованию, чтобы не утяжелять страницу
@@ -234,6 +235,9 @@ export default function Products({ raw = false }) {
   }
 
   const totalValue = svoi.reduce((s, p) => s + stockValue(p), 0)
+  // Файл для весов (1.8.49): кнопка — только там, где есть что взвешивать. Аптеке и магазину
+  // одежды она ни к чему, а сырьё покупателю не взвешивают
+  const estKg = useMemo(() => !raw && svoi.some(isKg), [raw, svoi])
   // Долларовые товары (1.8.37): нет ни одного — в выгрузке нет и столбца «Продажа, $»
   const usdEst = useMemo(() => svoi.some(tovarVUsd), [svoi])
 
@@ -279,6 +283,7 @@ export default function Products({ raw = false }) {
       note={`${svoi.length} ${t('наименований · склад на')} ${money(totalValue)}`}
       actions={<>
         <ExportPechat onExcel={exportExcel} />
+        {estKg && <VesyKnopka />}
         {can('products.labels') && sel.size > 0 && (
           <button className="btn ghost prod-cenniki-top" onClick={() => setCenniki(true)} data-testid="prod-cenniki">
             <span className="ic"><LuReceiptText size={16} /></span> {t('Ценники')} ({sel.size})

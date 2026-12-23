@@ -3,6 +3,7 @@ import { LuScale } from 'react-icons/lu'
 import { useToast } from './ui'
 import { useT } from '../lib/i18n'
 import { getVesy, saveVesy } from '../lib/vesy'
+import VesyKnopka from './VesyKnopka'
 
 // ── Весы с печатью этикеток ──
 // Весы наклеивают на пакет этикетку со штрихкодом, в котором зашиты код товара и
@@ -61,7 +62,9 @@ export default function VesyPanel() {
           </div>
         </>
       )}
-      <div className="set-btns" style={{ display: 'flex', justifyContent: 'flex-end' }}>
+      <div className="set-btns" style={{ display: 'flex', justifyContent: 'flex-end', flexWrap: 'wrap', gap: 8 }}>
+        {/* Файл с товарами для загрузки в сами весы (1.8.49) */}
+        <VesyKnopka podpis="Товары для весов" />
         <button className="btn" onClick={save}>{t('Сохранить')}</button>
       </div>
     </div>

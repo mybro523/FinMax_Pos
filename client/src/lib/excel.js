@@ -76,6 +76,17 @@ function fillSheet(ws, { zagolovok, podzag, cols, rows, itogi }) {
   }
 }
 
+// Простой лист: шапка — первой строкой, данные — со второй, без заголовка магазина и без
+// объединённых клеток. Такой читают не только люди, но и другие программы (программа весов)
+function fillPlain(ws, { cols, rows }) {
+  ws.columns = cols.map((c) => ({ header: c.header, key: c.key, width: c.width || 16 }))
+  ws.getRow(1).font = { bold: true }
+  for (const row of rows) ws.addRow(row)
+  cols.forEach((c) => {
+    if (c.money) ws.getColumn(c.key).numFmt = '0.00'
+  })
+}
+
 // cols: [{ header, key, width, money?, num?, wrap? }]
 // rows: [{ key: значение }]
 // itogi: { key: значение } — итоговая строка жирным (не обязательна)
@@ -84,7 +95,8 @@ function fillSheet(ws, { zagolovok, podzag, cols, rows, itogi }) {
 // listy: [{ list, zagolovok, podzag, cols, rows, itogi }] — ещё листы: у панели
 // управления так лежат склад, долги и продажи за день. Не обязательны
 // list — имя первого листа (по умолчанию «Лист1»)
-export async function skachatXlsx({ fayl, zagolovok, podzag, cols, rows, itogi, svodka, listy, list }) {
+// prostoy — простой лист без заголовка (fillPlain): выгрузка для весов
+export async function skachatXlsx({ fayl, zagolovok, podzag, cols, rows, itogi, svodka, listy, list, prostoy }) {
   const ExcelJS = (await import('exceljs')).default
   const wb = new ExcelJS.Workbook()
   // Имя листа в Excel — до 31 знака, без : / ? * [ ] и обратной черты, и не повторяется
@@ -96,8 +108,9 @@ export async function skachatXlsx({ fayl, zagolovok, podzag, cols, rows, itogi, 
     used.add(name.toLowerCase())
     return name
   }
-  const ws = wb.addWorksheet(imya(list, 'Лист1'), { views: [{ state: 'frozen', ySplit: 4 }] })
-  fillSheet(ws, { zagolovok, podzag, cols, rows, itogi })
+  const ws = wb.addWorksheet(imya(list, 'Лист1'), { views: [{ state: 'frozen', ySplit: prostoy ? 1 : 4 }] })
+  if (prostoy) fillPlain(ws, { cols, rows })
+  else fillSheet(ws, { zagolovok, podzag, cols, rows, itogi })
   if (svodka) {
     const ws2 = wb.addWorksheet(imya(svodka.list, 'Сводка'), { views: [{ state: 'frozen', ySplit: 4 }] })
     fillSheet(ws2, svodka)

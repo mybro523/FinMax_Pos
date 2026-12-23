@@ -30,8 +30,21 @@ function safeName(raw, ext) {
 }
 
 export const safeXlsxName = (raw) => safeName(raw, 'xlsx')
+// Файл товаров для весов (1.8.49)
+export const safeTxtName = (raw) => safeName(raw, 'txt')
 // PDF из экрана печати: «Товары 2026-10-18.pdf», «Чек продажи 2026-10-18.pdf»
 export const safePdfName = (raw) => safeName(raw, 'pdf')
+
+// Похоже ли на текст: байты, разумный размер и ни одного нулевого байта — в тексте его не
+// бывает, а в программах и картинках он есть всегда. Кодировку не разбираем: для весов
+// она своя, её выбирает человек. Возвращает Buffer для записи или null
+export const MAX_TXT_BYTES = 5 * 1024 * 1024
+export function txtBytes(raw) {
+  if (!raw || !ArrayBuffer.isView(raw)) return null
+  const buf = Buffer.from(raw.buffer, raw.byteOffset, raw.byteLength)
+  if (!buf.length || buf.length > MAX_TXT_BYTES || buf.includes(0)) return null
+  return buf
+}
 
 // Похоже ли на настоящий .xlsx: байты, разумный размер и подпись zip («PK») в начале.
 // Возвращает Buffer для записи или null

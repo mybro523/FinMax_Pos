@@ -30,7 +30,7 @@ import { machineIdOf, readMachineGuid } from './machine.mjs'
 import { computerRawOf, formatComputer } from './local/licence-code.mjs'
 import { createGateway } from './gateway.mjs'
 import { createCustomerScreen } from './customer-window.mjs'
-import { safePdfName, safeXlsxName, xlsxBytes } from './files.mjs'
+import { safePdfName, safeTxtName, safeXlsxName, txtBytes, xlsxBytes } from './files.mjs'
 import { createLan } from './lan.mjs'
 import { createClock } from './local/clock.mjs'
 import { getMeta, openDb, setMeta } from './local/db.mjs'
@@ -1236,6 +1236,29 @@ async function start() {
       return { ok: true, path }
     } catch (e) {
       log.warn('Excel не сохранён: ' + (e?.message || e))
+      return { ok: false, error: 'Не получилось сохранить файл. Повторите.' }
+    }
+  })
+
+  // ── Товары для весов: TXT (1.8.49) ──
+  // Тем же путём, что и Excel: страница собрала файл, путь выбирает человек
+  ipcMain.handle('file:save-txt', async (event, req) => {
+    if (!trusted(event) || !gateway.activeRole()) return { ok: false, error: 'Требуется вход в систему' }
+    const bytes = txtBytes(req?.bytes)
+    if (!bytes) return { ok: false, error: 'Файл не получился. Повторите.' }
+    try {
+      const r = await dialog.showSaveDialog(win, {
+        title: 'Сохранить файл TXT',
+        defaultPath: join(app.getPath('documents'), safeTxtName(req?.name)),
+        filters: [{ name: 'Текст', extensions: ['txt'] }],
+      })
+      if (r.canceled || !r.filePath) return { ok: false, canceled: true }
+      const path = /\.txt$/i.test(r.filePath) ? r.filePath : r.filePath + '.txt'
+      fs.writeFileSync(path, bytes)
+      shell.showItemInFolder(path)
+      return { ok: true, path }
+    } catch (e) {
+      log.warn('TXT не сохранён: ' + (e?.message || e))
       return { ok: false, error: 'Не получилось сохранить файл. Повторите.' }
     }
   })

@@ -55,13 +55,28 @@ export function parseVesEtiketku(raw, cfg = getVesy()) {
   return { code, grams }
 }
 
-// Весовой товар по коду с этикетки. В весы код вбивают без ведущих нулей,
-// а в штрихкоде они есть — принимаем оба написания
+// ── Номер весового товара ──
+// Число из поля «Штрихкод», если это короткий код для весов (до 6 цифр). В весы его
+// вбивают без ведущих нулей, на этикетке они есть, а в карточку пишут и так и так: «84»,
+// «0084», «00084» — один и тот же номер. Не короткий код — null
+export function kodVesov(v) {
+  const s = String(v ?? '').trim()
+  if (!/^\d{1,6}$/.test(s)) return null
+  const n = Number(s)
+  return n > 0 ? n : null
+}
+
+// Весовой товар по коду с этикетки. До 1.8.49 «0084» в карточке касса не находила: она
+// знала только «84» и ровно столько нулей, сколько на этикетке. Сначала ищем среди того,
+// что продаётся: сырьё с тем же номером покупателю не взвешивают
 export function productPoVesKodu(products, code) {
-  const bezNuley = String(code).replace(/^0+/, '') || String(code)
-  return (
-    (products || []).find(
-      (p) => isKg(p) && (String(p.barcode) === bezNuley || String(p.barcode) === String(code)),
-    ) || null
-  )
+  const n = kodVesov(code)
+  if (n === null) return null
+  let zapas = null
+  for (const p of products || []) {
+    if (!isKg(p) || kodVesov(p.barcode) !== n) continue
+    if (p.forSale !== false) return p
+    zapas = zapas || p
+  }
+  return zapas
 }

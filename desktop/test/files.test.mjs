@@ -5,7 +5,8 @@
 // Запуск: npm test (в папке desktop)
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { safeXlsxName, xlsxBytes, MAX_XLSX_BYTES } from '../src/files.mjs'
+import { readFileSync } from 'node:fs'
+import { safeTxtName, safeXlsxName, txtBytes, xlsxBytes, MAX_TXT_BYTES, MAX_XLSX_BYTES } from '../src/files.mjs'
 
 test('имя файла: обычное имя раздела остаётся как есть и получает .xlsx', () => {
   assert.equal(safeXlsxName('Долги клиентов'), 'Долги клиентов.xlsx')
@@ -42,4 +43,24 @@ test('файл: принимается только похожее на .xlsx (z
   big[0] = 0x50
   big[1] = 0x4b
   assert.equal(xlsxBytes(big), null, 'больше 25 МБ')
+})
+
+// ── Товары для весов: TXT (1.8.49) ──
+test('TXT: имя безопасное, байты — как прислала страница, программы и картинки не принимаются', () => {
+  assert.equal(safeTxtName('vesy-2026-12-23.txt'), 'vesy-2026-12-23.txt')
+  assert.equal(safeTxtName('../../x'), 'x.txt')
+  // «Сыр» в Windows-1251: кодировку основная часть не трогает
+  const syr = new Uint8Array([0xd1, 0xfb, 0xf0, 0x0d, 0x0a])
+  assert.deepEqual([...txtBytes(syr)], [...syr])
+  assert.equal(txtBytes(new Uint8Array(0)), null, 'пустой')
+  assert.equal(txtBytes(new Uint8Array([0x4d, 0x5a, 0, 1])), null, 'есть нулевой байт — не текст')
+  assert.equal(txtBytes('текст'), null, 'строка, а не байты')
+  assert.equal(txtBytes(null), null)
+  assert.equal(txtBytes(new Uint8Array(MAX_TXT_BYTES + 1).fill(65)), null, 'больше 5 МБ')
+})
+
+test('TXT: мост окна и основная часть зовут один и тот же канал', () => {
+  const src = (f) => readFileSync(new URL('../src/' + f, import.meta.url), 'utf8')
+  assert.match(src('preload.cjs'), /saveTxt: .*invoke\('file:save-txt'/)
+  assert.match(src('main.mjs'), /ipcMain\.handle\('file:save-txt'/)
 })

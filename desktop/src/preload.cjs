@@ -178,6 +178,8 @@ contextBridge.exposeInMainWorld('apteka', {
   // сохранить, и записывает. Скачать файл обычным способом окно в программе не может
   file: {
     saveXlsx: (name, bytes) => ipcRenderer.invoke('file:save-xlsx', { name, bytes }),
+    // Файл товаров для весов (1.8.49)
+    saveTxt: (name, bytes) => ipcRenderer.invoke('file:save-txt', { name, bytes }),
   },
 
   // Обновление программы
